@@ -59,6 +59,7 @@
 - Gateway repo on DevAgents: `/root/AgentGlob_Apps/openclaw`
 - Dashboard repo on DevAgents: `/root/AgentGlob_Apps/openclaw-dashboard`
 - All worktrees and checkouts on DevAgents live under `/root/AgentGlob_Apps/` — not `~/worktrees`, `~/projects`, or any other sibling directory (see `MULTI_AGENT_PROTOCOL.md` §6).
+- Worktrees never hold `main`. Start each one on its own branch from `origin/main`: `git worktree add -b <type>/<topic> /root/AgentGlob_Apps/wt-<topic> origin/main`; read main with `git show origin/main:<file>`. A worktree left on `main` drifts, and git then shows staged changes that would revert merged work (2026-12-02, dashboard `wt-provider-usage-plan`: 153 files). Remove your worktree when its PR merges or closes. `git-hooks/pre-commit` refuses commits on `main` (active once `pnpm install` has set `core.hooksPath git-hooks`).
 - One branch = one owner (Claude or Codex). Never touch the other agent's active branch.
 - Check STATUS.md before creating a branch to avoid file/area conflicts.
 - Update STATUS.md at session end with what you did, branch name, and owner.
