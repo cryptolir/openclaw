@@ -8,6 +8,12 @@ if [[ "$(git branch --show-current)" == "main" ]]; then
   exit 1
 fi
 
+# Format checks need installed packages; skip (do not block) in worktrees without them.
+if [[ ! -d "$(git rev-parse --show-toplevel)/node_modules" ]]; then
+  echo "pre-commit: no node_modules here — skipping format checks (run pnpm install to enable them)" >&2
+  exit 0
+fi
+
 ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 RUN_NODE_TOOL="$ROOT_DIR/scripts/pre-commit/run-node-tool.sh"
 FILTER_FILES="$ROOT_DIR/scripts/pre-commit/filter-staged-files.mjs"
