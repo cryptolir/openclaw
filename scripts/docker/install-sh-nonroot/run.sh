@@ -37,7 +37,18 @@ if [[ -z "$CMD_PATH" ]]; then
   exit 1
 fi
 echo "==> Verify CLI installed: $CLI_NAME"
-INSTALLED_VERSION="$("$CMD_PATH" --version 2>/dev/null | head -n 1 | tr -d '\r')"
+# `--version` prints "OpenClaw 2026.12.2 (8c9b2cb)" on current builds and the bare number on
+# older ones. Compare the number only (the pattern upstream's extract_openclaw_semver uses).
+extract_semver() {
+  local raw="${1:-}"
+  raw="${raw//$'\r'/}"
+  if [[ "$raw" =~ v?([0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z.-]+)?) ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+  fi
+}
+INSTALLED_RAW="$("$CMD_PATH" --version 2>/dev/null | head -n 1 | tr -d '\r')"
+INSTALLED_VERSION="$(extract_semver "$INSTALLED_RAW")"
+echo "version output: $INSTALLED_RAW"
 
 echo "cli=$CLI_NAME installed=$INSTALLED_VERSION expected=$LATEST_VERSION"
 if [[ "$INSTALLED_VERSION" != "$LATEST_VERSION" ]]; then
