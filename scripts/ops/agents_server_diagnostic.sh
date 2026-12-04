@@ -28,6 +28,8 @@
 #   - no docker log rotation (unbounded logs) ................... P2
 #   - docker.env key not reaching the container ................. P2
 #   - container holds a value its own docker.env does not ....... P1
+#   - container mounts a host path that no longer exists ........ P1
+#   - container mounts a path inside a git worktree ............. P2
 #   - SECRETS CONTAINMENT: container can read a non-empty secrets
 #     file, or a .bak/.tmp snapshot, through any mount ........... P1
 #   - compose file missing the secrets shadow line ............... P1
@@ -216,7 +218,7 @@ for cname in $(docker ps -a --format '{{.Names}}' | grep -- '-openclaw-gateway-1
   fi
 
   logs=$(docker logs "$cname" --since "$LOG_SINCE" 2>&1)
-  grep -qiE 'Uncaught exception|EPIPE' <<< "$logs\" \
+  grep -qiE 'Uncaught exception|EPIPE' <<< "$logs" \
     && em "ISSUE|P1|$H|$agent|Gateway uncaught exception|EPIPE/Uncaught in last ${LOG_SINCE} — likely a plugin/MCP server crash (see mcp-bridge)."
   # `aborted due to timeout` was REMOVED from this pattern 2026-08-10. It matched
   # the venice model-DISCOVERY timeout, which the P2 rule below already reports
@@ -228,7 +230,7 @@ for cname in $(docker ps -a --format '{{.Names}}' | grep -- '-openclaw-gateway-1
   # after it). Same shape as the 401 rule above — two different failures sharing
   # one rule, the remedy wrong for one of them. This rule now keeps only the
   # signals that mean a real request went unanswered.
-  grep -qiE 'typing TTL reached|no reply' <<< "$logs\" \
+  grep -qiE 'typing TTL reached|no reply' <<< "$logs" \
     && em "ISSUE|P1|$H|$agent|Model not responding|typing-TTL / no-reply in logs — a request went unanswered; primary model may be hanging or invalid."
   # Two DIFFERENT failures used to share this rule, and the shared remedy was
   # wrong for one of them. Measured on us/projectmanager (2026-08-09): the only
@@ -237,15 +239,15 @@ for cname in $(docker ps -a --format '{{.Names}}' | grep -- '-openclaw-gateway-1
   # which is involved. `Unauthorized` here is the GATEWAY's own auth handshake,
   # not a provider 401. Genuine revoked-credential cases are already caught,
   # correctly, by the `terminal channel error` rule below.
-  grep -qiE 'setMyCommands.*401|: 401' <<< "$logs\" \
+  grep -qiE 'setMyCommands.*401|: 401' <<< "$logs" \
     && em "ISSUE|P1|$H|$agent|Provider auth failure (401)|A 401 from an upstream API in the last ${LOG_SINCE} — bot token or API key likely invalid."
-  grep -q 'reason=token_mismatch' <<< "$logs\" \
+  grep -q 'reason=token_mismatch' <<< "$logs" \
     && em "ISSUE|P1|$H|$agent|Gateway token mismatch|The dashboard and this container disagree on the gateway token, so calls are refused before reaching the model — chat fails with a generic error. NOT a bot token or API key. Restart the container (it re-reads its config on boot); if it recurs, redeploy."
-  grep -qiE 'Discovery attempt failed: TimeoutError' <<< "$logs\" \
+  grep -qiE 'Discovery attempt failed: TimeoutError' <<< "$logs" \
     && em "ISSUE|P2|$H|$agent|Model-provider discovery timeout|A provider (e.g. venice) discovery is timing out; fallback may be impaired."
-  grep -qiE 'No servers configured' <<< "$logs\" \
+  grep -qiE 'No servers configured' <<< "$logs" \
     && em "ISSUE|P3|$H|$agent|mcp-bridge no servers|mcp-bridge loaded with no servers (log noise; harmless)."
-  grep -q 'terminal channel error' <<< "$logs\" \
+  grep -q 'terminal channel error' <<< "$logs" \
     && em "ISSUE|P1|$H|$agent|Channel paused on terminal error|Gateway circuit paused a channel (invalid credential — e.g. revoked bot token). Fix the credential; it re-probes hourly."
 
   # Tight-loop detector: log bytes written in the last hour (file size is
@@ -476,6 +478,100 @@ if ps.returncode != 0:
     print(f"ISSUE|P2|{H}|host|Env source check failed|docker ps exited {ps.returncode}, so no container was compared with its own docker.env on this host.")
 PYENV
 
+# ── D5. MOUNT SOURCES — every bind mount still has its host path ─────────────
+# A container keeps running after the host path it mounts is deleted: it holds
+# the old copy. At its next start docker cannot find the path, so it refuses to
+# start the container or mounts a new empty directory in its place. Seen on
+# DevAgents 2026-12-02: a stack was started from a git worktree, the worktree was
+# removed weeks later, nothing looked wrong, and at the next host reboot the
+# stack's proxy did not come back. Two findings, for EVERY container that is
+# running or that docker restarts by itself (restart policy always /
+# unless-stopped), gateways and everything else:
+#   P1  a bind source that no longer exists (the next start fails);
+#   P2  a bind source inside a linked git worktree (removing the worktree, which
+#       is routine, makes it the P1 above).
+# A linked worktree is a folder whose `.git` is a FILE pointing into
+# <repo>/.git/worktrees/. A repo's own checkout (a `.git` directory) is not
+# reported: it is not removed in a cleanup. Reads paths only, never file content.
+python3 - "$H" <<'PYMNT' || em "ISSUE|P2|$H|host|Mount source check crashed|The D5 block of the diagnostic exited with an error, so no container's bind mounts were checked on this host. Run it by hand to see why."
+import json, os, subprocess, sys
+
+H = sys.argv[1]
+SELF_START = ("always", "unless-stopped")
+
+
+def run(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True)
+
+
+def clean(s):
+    # a `|` or a newline would break the ISSUE line and the bug_list table
+    return str(s).replace("|", "?").replace("\n", " ")
+
+
+def worktree_of(path):
+    """The linked git worktree holding path, or None. Stops at the first .git on the way up."""
+    d = path if os.path.isdir(path) else os.path.dirname(path)
+    while True:
+        g = os.path.join(d, ".git")
+        if os.path.isdir(g):
+            return None
+        if os.path.isfile(g):
+            try:
+                with open(g, encoding="utf-8", errors="replace") as f:
+                    head = f.read(4096)
+            except OSError:
+                return None
+            return d if head.startswith("gitdir:") and "/worktrees/" in head else None
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
+
+
+def listed(paths):
+    paths = sorted(set(paths))
+    return ", ".join(clean(p) for p in paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "")
+
+
+ps = run("docker", "ps", "-aq", "--no-trunc")
+ids = ps.stdout.split()
+found = []
+if ids:
+    try:
+        # exits 1 when a container went away since `ps`, and still prints the others
+        found = json.loads(run("docker", "inspect", *ids).stdout or "[]")
+    except ValueError:
+        found = []
+checked = 0
+for c in found:
+    name = clean((c.get("Name") or "?").lstrip("/"))
+    status = (c.get("State") or {}).get("Status") or "?"
+    policy = ((c.get("HostConfig") or {}).get("RestartPolicy") or {}).get("Name") or "no"
+    if status != "running" and policy not in SELF_START:
+        continue  # a stopped one-off: nothing starts it again
+    checked += 1
+    missing, in_tree = [], {}
+    for m in c.get("Mounts") or []:
+        src = m.get("Source")
+        if m.get("Type") != "bind" or not src:
+            continue
+        if not os.path.exists(src):
+            missing.append(src)
+            continue
+        tree = worktree_of(src)
+        if tree:
+            in_tree.setdefault(tree, []).append(src)
+    if missing:
+        print(f"ISSUE|P1|{H}|host|Container mounts a host path that no longer exists|{name} ({clean(status)}, restart policy {clean(policy)}) mounts {listed(missing)}, which is gone from the host. A running container still holds the old copy, but at its next start or a host reboot docker refuses to start it or mounts an empty directory in its place. Put the path back, or recreate the container from a folder that has it.")
+    for tree, srcs in sorted(in_tree.items()):
+        print(f"ISSUE|P2|{H}|host|Container mounts a path inside a git worktree|{name} mounts {listed(srcs)} from the worktree {clean(tree)}. Removing that worktree deletes the path under the container, and its next start fails. Run this stack from a folder that is not a worktree, then recreate the container.")
+whole = ps.returncode == 0 and len(found) == len(ids)
+print(f"METRIC|{H}|mount-sources|{checked} containers checked for missing or worktree bind-mount sources|{'ok' if whole else 'warn'}")
+if not whole:
+    print(f"ISSUE|P2|{H}|host|Mount source check failed|docker ps exited {ps.returncode} and docker inspect answered for {len(found)} of {len(ids)} containers, so some bind mounts were not checked on this host.")
+PYMNT
+
 em "METRIC|$H|reachable|yes|ok"
 REMOTE
 }
@@ -488,7 +584,14 @@ for h in $SELECT; do
   ip="$(host_ip "$h")"
   if [[ -z "$ip" ]]; then echo "ISSUE|P0|$h|-|Unknown host|No IP mapping for '$h'." >>"$TMP"; continue; fi
   out="$(remote_probe "$h" "$ip")"
-  if [[ -n "$out" ]]; then printf '%s\n' "$out" >>"$TMP"
+  if [[ -n "$out" ]]; then
+    printf '%s\n' "$out" >>"$TMP"
+    # `reachable` is the probe's LAST line. Without it the probe ended early (a script error, a
+    # timeout, a dropped connection) and every check after that point did not run. Its stderr is
+    # dropped, and the lines that did come back make the report look normal: from 2026-10-14 to
+    # 2026-12-04 a syntax error cut the probe after the server-health section on every host.
+    grep -q "^METRIC|$h|reachable|" <<< "$out" \
+      || echo "ISSUE|P0|$h|-|Scan stopped part-way|The probe on this host ended before its last line, so the checks after that point did NOT run and their silence means nothing. Run the probe by hand with its errors shown to see why." >>"$TMP"
   else echo "ISSUE|P0|$h|-|Host unreachable|SSH to ${ip} failed or returned nothing (down, overloaded, or key/network issue)." >>"$TMP"; fi
 done
 
