@@ -123,7 +123,8 @@ done
 # ── versions ──────────────────────────────────────────────────────────────────────────────────────
 
 def nums(v: str | None) -> tuple[int, ...]:
-    """'v2026.09.09.1' -> (2026, 9, 9, 1); 'Hermes Agent v0.20.4 (2026.8.18)' -> (2026, 8, 18)."""
+    """'v2026.09.09.1' -> (2026, 9, 9, 1); a date in brackets wins: 'X v0.20.4 (2026.8.18)' -> (2026, 8, 18).
+    Hermes is compared through semver(), not this."""
     if not v:
         return ()
     dated = re.search(r"\((\d{4}\.\d+\.\d+)\)", v)  # Hermes reports its release date in brackets
@@ -140,6 +141,17 @@ def clean(v: str | None) -> str:
         return dated.group(1)
     m = re.search(r"v?\d+(?:\.\d+)*", v.strip())
     return m.group(0) if m else v.strip()
+
+
+def semver(v: str | None) -> str:
+    """The X.Y.Z in a Hermes version: 'Hermes Agent v0.20.4 (2026.8.18)' -> '0.20.4', 'v1.0.0' -> '1.0.0'.
+    '' for a date ('2026.8.18', 'v2026.9.24') and for anything else. Hermes moved from date tags to X.Y.Z in
+    2026-10; as plain numbers every date is "newer" than every X.Y.Z, which read as "ok" for two months, so
+    the two forms are never compared with each other."""
+    for m in re.finditer(r"(?<![\d.])v?(\d+)\.(\d+)\.(\d+)(?![\d.])", v or ""):
+        if int(m.group(1)) < 2000:
+            return ".".join(m.groups())
+    return ""
 
 
 def cmp(a: str | None, b: str | None) -> int | None:
@@ -353,6 +365,38 @@ def latest_github(repo: str) -> Latest:
     return Latest(json.loads(_get(f"https://api.github.com/repos/{repo}/releases/latest"))["tag_name"].lstrip("v"))
 
 
+HERMES_SOAK_DAYS = 7  # owner rule (2026-12-08): a Hermes release is taken once it has been out this long
+# "Names a security fix" = carries an advisory id. A heading is not enough: routine notes have one
+# ("### Approvals and security" in v1.0.0, hardening only), and it would make every big release a P1.
+SECURITY_NOTE = re.compile(r"CVE-\d{4}-\d+|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}", re.I)
+
+
+def pick_hermes_release(releases: list[dict], today: datetime.date, target: str) -> Latest:
+    """The newest Hermes release that is not a pre-release and has been out HERMES_SOAK_DAYS. A newer one whose
+    notes name a security fix is taken at once. `security` is set when any release after `target`, up to the
+    one picked, names a security fix. Raises when nothing can be picked: an error is reported, never "ok"."""
+    rel = []
+    for r in releases:
+        v, day = semver(r.get("tag_name")), (r.get("published_at") or "")[:10]
+        if v and not r.get("prerelease") and not r.get("draft") and real_date(day):
+            rel.append((nums(v), v, datetime.date.fromisoformat(day), bool(SECURITY_NOTE.search(r.get("body") or ""))))
+    if not rel:
+        raise RuntimeError("no release with an X.Y.Z tag listed (did the tag form change?)")
+    rel.sort(reverse=True)
+    pick = next((r for r in rel if r[3] or (today - r[2]).days >= HERMES_SOAK_DAYS), None)
+    if pick is None:
+        raise RuntimeError(f"no listed release is {HERMES_SOAK_DAYS} days old yet")
+    have = nums(semver(target))
+    security = any(r[3] for r in rel if have < r[0] <= pick[0])
+    wait = f"{rel[0][1]} is out, under {HERMES_SOAK_DAYS} days old." if rel[0][0] > pick[0] else ""
+    return Latest(pick[1], security, wait)
+
+
+def latest_hermes(target: str) -> Latest:
+    return pick_hermes_release(json.loads(_get("https://api.github.com/repos/NousResearch/hermes-agent/releases?per_page=50")),
+                               datetime.date.today(), target)
+
+
 def latest_chrome() -> Latest:
     return Latest(json.loads(_get(
         "https://versionhistory.googleapis.com/v1/chrome/platforms/linux/channels/stable/versions"))["versions"][0]["version"])
@@ -380,7 +424,7 @@ def fetch_latest(pins: dict[str, Pin], only: list[str] | None = None) -> dict[st
         "node": lambda: latest_node(pins["node"].target) if "node" in pins else Latest(error="no node row"),
         "playwright": lambda: latest_npm("playwright-core"),
         "chrome": latest_chrome,
-        "hermes": lambda: latest_github("NousResearch/hermes-agent"),
+        "hermes": lambda: latest_hermes(pins["hermes"].target if "hermes" in pins else ""),
         "sidecar-chromium": latest_chrome,
         "docker": latest_docker,
         "compose": lambda: latest_github("docker/compose"),
@@ -467,7 +511,8 @@ UPDATE_HOW = {
     "gateway-image": "pilot it on one Agent, then promote it (Platform, Releases)",
     **{k: _IMAGE_HOW for k in IMAGE_KEYS},
     "chrome": "update Playwright (Chrome comes with it), build a gateway image, pilot it on one Agent, then promote it",
-    "hermes": "rebuild hermes-agent on the new release, pilot it on one Hermes Agent, then roll",
+    "hermes": ("follow the dashboard's docs/plans/active/hermes-upgrade-and-sync.md (build the image, test it on a "
+               "throwaway, pilot one Hermes Agent, then the rest)"),
     "sidecar-chromium": "rebuild the sidecar image (it takes Debian's current Chromium), then re-run the Agent's provisioning",
     "docker": _HOST_HOW,
     "compose": _HOST_HOW,
@@ -570,9 +615,27 @@ def read_code_pins(repo: str) -> dict[str, str] | None:
     return out
 
 
+# The Hermes version the dashboard's ChatGPT model list was copied from (dashboard repo).
+HERMES_PICK = ("lib/agent-runtime/hermes-model-pick.ts", r'^export const HERMES_CODEX_KNOWN_VERSION = "([^"]*)"')
+
+
+def read_hermes_pick(repo: str) -> str | None:
+    """That version on the dashboard's origin/main ('' when the file has none). None when no checkout was given
+    or git can't read it."""
+    if not repo:
+        return None
+    try:
+        text = subprocess.run(["git", "-C", repo, "show", f"origin/main:{HERMES_PICK[0]}"], capture_output=True,
+                              text=True, timeout=30, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(HERMES_PICK[1], text, re.M)
+    return m.group(1) if m else ""
+
+
 def analyse(pins: dict[str, Pin], surveys: list[Survey], stable: tuple[str, dict[str, str]] | None,
             latest: dict[str, Latest] | None, today: datetime.date,
-            code_pins: dict[str, str] | None = None) -> tuple[list[Issue], list[str]]:
+            code_pins: dict[str, str] | None = None, hermes_pick: str | None = None) -> tuple[list[Issue], list[str]]:
     issues: list[Issue] = []
     add = issues.append
 
@@ -589,6 +652,18 @@ def analyse(pins: dict[str, Pin], surveys: list[Survey], stable: tuple[str, dict
 
     def target(pid: str) -> str:
         return pins[pid].target if pid in pins else ""
+
+    hermes_target = semver(target("hermes"))
+    if target("hermes") and not hermes_target:
+        add(Issue("P3", "versions", "-", "hermes Target is not an X.Y.Z version",
+                  f"The row says {target('hermes')!r}. Hermes releases are numbered X.Y.Z (0.23.6, 1.0.0); a date reads as "
+                  "newer than all of them, so nothing about Hermes was compared. Set the Target to the version the "
+                  "Hermes Agents run (`hermes --version`).", "hermes"))
+    elif hermes_target and hermes_pick is not None and hermes_pick != hermes_target:
+        add(Issue("P2", "versions", "-", "Hermes model list is for another Hermes version",
+                  f"The Target is {hermes_target}; the dashboard's ChatGPT model list for Hermes Agents "
+                  f"({HERMES_PICK[0]}) was copied from {hermes_pick or 'no version'}. Update the list for the Target "
+                  "(or correct the Target), so the picker offers what that Hermes can run.", "hermes"))
 
     # 1. What runs, against the Target (agents, sidecars, servers).
     gw = target("gateway-image")
@@ -608,11 +683,24 @@ def analyse(pins: dict[str, Pin], surveys: list[Survey], stable: tuple[str, dict
                       f"Stable is {gw}. {groups}. Decide: upgrade them one at a time from the dashboard "
                       "(each Agent's Upgrade moves it to the latest stable, under its deploy lock), or "
                       f"{HOLD_HOW}.", "gateway-image"))
-        for kind, pid, label in (("hermes", "hermes", "Hermes"), ("sidecar", "sidecar-chromium", "sidecar Chromium")):
-            old = [name for k, name, _i, ver in s.agents if k == kind and target(pid) and cmp(ver, target(pid)) == -1]
-            if old:
-                add(Issue("P2", s.host, f"{len(old)} agents", f"Older {label} than the Target",
-                          f"Target {target(pid)}. Behind: {names(old)}. Decide: rebuild and restart them, or {HOLD_HOW}.", pid))
+        # Hermes: X.Y.Z against X.Y.Z only (see semver). A Target that is not one is reported once, below.
+        herm = [(name, semver(ver)) for k, name, _i, ver in s.agents if k == "hermes"]
+        unread = [name for name, v in herm if not v]
+        if unread:
+            add(Issue("P3", s.host, f"{len(unread)} agents", "Hermes version not read",
+                      f"`hermes --version` gave no X.Y.Z version on {names(unread)}, so they were not compared with the "
+                      "Target. Check the container, or the version form this check reads.", "hermes"))
+        old = [name for name, v in herm if v and hermes_target and cmp(v, hermes_target) == -1]
+        if old:
+            add(Issue("P2", s.host, f"{len(old)} agents", "Older Hermes than the Target",
+                      f"Target {hermes_target}. Behind: {names(old)}. Decide: upgrade them from the dashboard, or {HOLD_HOW}.",
+                      "hermes"))
+        old = [name for k, name, _i, ver in s.agents
+               if k == "sidecar" and target("sidecar-chromium") and cmp(ver, target("sidecar-chromium")) == -1]
+        if old:
+            add(Issue("P2", s.host, f"{len(old)} agents", "Older sidecar Chromium than the Target",
+                      f"Target {target('sidecar-chromium')}. Behind: {names(old)}. Decide: rebuild and restart them, or "
+                      f"{HOLD_HOW}.", "sidecar-chromium"))
         for comp, name, ver in s.workers:
             if target(comp) and cmp(ver, target(comp)) == -1:
                 add(Issue("P2", s.host, "-", f"Document worker {comp} older than the Target",
@@ -674,6 +762,13 @@ def analyse(pins: dict[str, Pin], surveys: list[Survey], stable: tuple[str, dict
         if pid == "node" and lat.note:  # a newer LTS line is its own decision (a major upgrade)
             add(Issue("P3", "versions", "-", "Newer Node LTS line", f"{lat.note} Target {pins[pid].target}. "
                       f"Decide: plan the move (base image in the fork's Dockerfile), or {HOLD_HOW}.", pid))
+        if pid == "hermes":
+            if not hermes_target:
+                continue  # reported above; a date Target is never compared
+            if not semver(lat.version):
+                add(Issue("P3", "versions", "-", "Latest hermes not read",
+                          f"The newest Hermes release is tagged {lat.version!r}, not X.Y.Z, so it was not compared.", pid))
+                continue
         g = gap(pins[pid].target, lat.version)
         if not g:
             continue
@@ -741,7 +836,7 @@ def report(pins, surveys, stable, latest, issues, today) -> list[str]:
         out.append(f"  {s.host}: " + ("; ".join(parts) or "no OpenClaw Agents"))
         for kind, n, _i, v in s.agents:
             if kind in ("hermes", "sidecar"):
-                out.append(f"    {kind} {n}: {clean(v) or '?'}")
+                out.append(f"    {kind} {n}: {(semver(v) if kind == 'hermes' else clean(v)) or '?'}")
     out += ["", "Image contents (what running containers report, per image):"]
     seen = set()
     for s in surveys:
@@ -832,7 +927,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.latest_cache and new_cache is not None:
         write(a.latest_cache + ".tmp", json.dumps(new_cache, indent=1, sort_keys=True))
         os.replace(a.latest_cache + ".tmp", a.latest_cache)
-    issues, lines = analyse(pins, surveys, stable, latest, today, read_code_pins(a.dash_repo))
+    issues, lines = analyse(pins, surveys, stable, latest, today, read_code_pins(a.dash_repo),
+                            read_hermes_pick(a.dash_repo))
     write(a.issues, "".join(i.line() + "\n" for i in issues))
     write(a.report, "\n".join(lines) + "\n")
     print("\n".join(lines))
