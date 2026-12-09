@@ -81,6 +81,10 @@ services:
       # here; empty for every other agent. It was added by hand on 1stClaw on 2026-08-31 and lost
       # when this file was re-copied on 2026-10-26.
       FAL_API: ${FAL_API:-}
+      # social-bob's read-only GitHub key for eyloni/dexigo-solar (dashboard Secrets tab).
+      # Same allowlist rule: a docker.env key reaches the container only if listed here;
+      # empty for every other agent.
+      GITHUB_DEXIGO_SOLAR: ${GITHUB_DEXIGO_SOLAR:-}
       # EXA_API_KEY is the scout's company finder (exa-search skill). Read-only: the script it
       # backs has one hardcoded endpoint and no verb that writes or looks a person up. The name is
       # the one the dashboard's Secrets tab suggests, and the skill's `requires.env` gates on it
@@ -237,6 +241,10 @@ services:
       # here; empty for every other agent. It was added by hand on 1stClaw on 2026-08-31 and lost
       # when this file was re-copied on 2026-10-26.
       FAL_API: ${FAL_API:-}
+      # social-bob's read-only GitHub key for eyloni/dexigo-solar (dashboard Secrets tab).
+      # Same allowlist rule: a docker.env key reaches the container only if listed here;
+      # empty for every other agent.
+      GITHUB_DEXIGO_SOLAR: ${GITHUB_DEXIGO_SOLAR:-}
       # EXA_API_KEY is the scout's company finder (exa-search skill). Read-only: the script it
       # backs has one hardcoded endpoint and no verb that writes or looks a person up. The name is
       # the one the dashboard's Secrets tab suggests, and the skill's `requires.env` gates on it
