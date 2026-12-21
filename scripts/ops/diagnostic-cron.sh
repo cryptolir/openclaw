@@ -260,6 +260,29 @@ for i in d.get("issues",[]):
   echo "→ email health: ${EMAIL_ALERTS:-ok}"
 fi
 
+# 4.6 WhatsApp health. The dashboard checks each WhatsApp number at Meta (token,
+#     connected, subscribed), each connected Agent's WhatsApp address (which
+#     also proves Caddy, DNS and the certificate), the message queue, and
+#     messages missed in the last 24h (openclaw-dashboard
+#     /api/cron/whatsapp-health). 120s: it retries an Agent that is restarting.
+WHATSAPP_ALERTS=""
+if [[ -n "${CRON_SECRET:-}" ]]; then
+  WH_OUT="$(mktemp)"
+  WH_CODE="$(curl -sS --max-time 120 -o "$WH_OUT" -w '%{http_code}' \
+    -H "Authorization: Bearer $CRON_SECRET" "$DASH_URL/api/cron/whatsapp-health" 2>/dev/null)" || WH_CODE=000
+  if [[ "$WH_CODE" == "200" ]]; then
+    WHATSAPP_ALERTS="$(python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+for i in d["issues"]:
+    print(("✖ " if i.get("level")=="error" else "⚠ ")+i.get("message",""))' "$WH_OUT" 2>/dev/null \
+      || echo "⚠ whatsapp-health answered 200 with an unreadable body")"
+  else
+    WHATSAPP_ALERTS="⚠ whatsapp-health check could not run (HTTP $WH_CODE) — WhatsApp status unknown"
+  fi
+  rm -f "$WH_OUT"
+  echo "→ whatsapp health: ${WHATSAPP_ALERTS:-ok}"
+fi
+
 # 5. Email the report. Subject carries the P0..P3 totals at a glance.
 COUNTS="$(printf '%s\n' "$REPORT" | grep -oE 'Totals:.*' | tail -1)"
 SUBJECT="[AgentGlob] Fleet diagnostic $(date +%F) — ${COUNTS:-scan complete}"
@@ -270,6 +293,7 @@ SUBJECT="[AgentGlob] Fleet diagnostic $(date +%F) — ${COUNTS:-scan complete}"
 # got it acted on — other P0s keep that count above zero — so name it.
 [[ -n "$DISK_ALERTS" ]] && SUBJECT="⚠ DISK — next image pull will fail — $SUBJECT"
 [[ -n "$EMAIL_ALERTS" ]] && SUBJECT="⚠ EMAIL SERVICE (Resend) — $SUBJECT"
+[[ -n "$WHATSAPP_ALERTS" ]] && SUBJECT="⚠ WHATSAPP — $SUBJECT"
 # Tag first so agents can find every cron email by subject.
 SUBJECT="-cron*AG*- $SUBJECT"
 if command -v msmtp >/dev/null 2>&1; then
@@ -286,6 +310,9 @@ if command -v msmtp >/dev/null 2>&1; then
     fi
     if [[ -n "$EMAIL_ALERTS" ]]; then
       printf '═══════ ⚠ EMAIL SERVICE (Resend) ═══════\n%s\nUsers may not be getting sign-in links, invites or reports. Check resend.com (API keys, Domains, Usage).\n\n' "$EMAIL_ALERTS"
+    fi
+    if [[ -n "$WHATSAPP_ALERTS" ]]; then
+      printf '═══════ ⚠ WHATSAPP ═══════\n%s\nCustomers may not be getting answers on WhatsApp. Steps: openclaw-dashboard docs/ops/whatsapp-router-runbook.md\n\n' "$WHATSAPP_ALERTS"
     fi
     printf '%s\n\n' "$REPORT"
     printf '═══════ IMAGE PRUNE (ran before the scan) ═══════\n%s\n' "$PRUNE_REPORT"
