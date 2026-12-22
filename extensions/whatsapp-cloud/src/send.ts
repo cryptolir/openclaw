@@ -61,10 +61,23 @@ export function workspaceOf(cfg: OpenClawConfig, agentId?: string): string {
     : path.join(stateDir, id === defaultId ? "workspace" : `workspace-${id}`);
 }
 
-/** The model names its files from its workspace (MEDIA:./report.pdf), not from the gateway's folder. */
+/** The workspace of whichever agent a queued answer belongs to: OpenClaw adds it last to its roots. */
+export function workspaceFromRoots(cfg: OpenClawConfig, roots?: readonly string[]): string {
+  const last = roots?.at(-1);
+  const known = (cfg.agents?.list ?? []).map((agent) => workspaceOf(cfg, agent.id));
+  return last && known.includes(last) ? last : workspaceOf(cfg);
+}
+
+/**
+ * The model names its files from its workspace (MEDIA:./report.pdf), not from the gateway's folder.
+ * Everything OpenClaw would still change in the path is done here, so what is checked is what is sent.
+ */
 export function fromWorkspace(source: string, workspace: string): string {
-  const file = source.replace(/^\s*MEDIA\s*:\s*/i, "").trim();
-  return /^([a-z][a-z0-9+.-]*:|~|\/)/i.test(file) ? file : path.join(workspace, file);
+  const file = source
+    .replace(/^(\s*MEDIA\s*:\s*)+/i, "")
+    .trim()
+    .replace(/^~(?=\/|$)/, os.homedir());
+  return /^([a-z][a-z0-9+.-]*:|\/)/i.test(file) ? file : path.join(workspace, file);
 }
 
 /**
@@ -77,15 +90,15 @@ const sendableRoots = (workspace: string): string[] => {
   return [workspace, os.tmpdir(), path.join(media, "outbound"), path.join(media, "browser")];
 };
 
-/** OpenClaw's own temp folder holds its logs. */
+/** OpenClaw keeps its logs in the temp folder, next to files that may be sent. */
 async function refuseLogs(source: string): Promise<void> {
-  const file = source.startsWith("file:") ? fileURLToPath(source) : source;
+  const file = /^file:/i.test(source) ? fileURLToPath(source) : source;
   if (/^https?:/i.test(file)) {
     return;
   }
   const real = (p: string) => realpath(p).catch(() => path.resolve(p));
-  const first = path.relative(await real(os.tmpdir()), await real(file)).split(path.sep)[0] ?? "";
-  if (first.startsWith("openclaw")) {
+  const inTemp = path.relative(await real(os.tmpdir()), await real(file));
+  if (/^openclaw(-\d+)?\/[^/]*\.log$/.test(inTemp)) {
     throw new Error("this file can't be sent");
   }
 }

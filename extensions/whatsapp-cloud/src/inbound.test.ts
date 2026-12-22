@@ -1,11 +1,17 @@
 import os from "node:os";
 import path from "node:path";
-import type { ChannelGatewayContext, PluginRuntime } from "openclaw/plugin-sdk";
+import type { ChannelGatewayContext, OpenClawConfig, PluginRuntime } from "openclaw/plugin-sdk";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { whatsappCloudDock, whatsappCloudPlugin } from "./channel.js";
 import { createInbox, isSafeCommand, readContent, withOwnSessions } from "./inbound.js";
 import { setWhatsAppCloudRuntime } from "./runtime.js";
-import { deliverFile, fromWorkspace, toWhatsAppText, workspaceOf } from "./send.js";
+import {
+  deliverFile,
+  fromWorkspace,
+  toWhatsAppText,
+  workspaceFromRoots,
+  workspaceOf,
+} from "./send.js";
 import type { WhatsAppCloudAccount } from "./settings.js";
 import {
   accountWith,
@@ -18,6 +24,7 @@ import {
 import type { CloudMessage } from "./webhook.js";
 
 const dispatch = vi.fn();
+const loadConfig = vi.fn<() => OpenClawConfig>();
 const loadWebMedia = vi.fn(
   async (source: string, _max: number, _opts: { localRoots: string[] }): Promise<unknown> => {
     throw new Error(`no such file ${source}`);
@@ -32,8 +39,9 @@ const resolveAgentRoute = vi.fn((_params: { cfg: { session?: { dmScope?: string 
 beforeEach(() => {
   dispatch.mockReset().mockResolvedValue(undefined);
   resolveAgentRoute.mockClear();
+  loadConfig.mockReset().mockReturnValue(configWith());
   setWhatsAppCloudRuntime({
-    config: { loadConfig: () => configWith() },
+    config: { loadConfig },
     state: { resolveStateDir: () => "/state" },
     media: { loadWebMedia },
     channel: {
@@ -120,7 +128,7 @@ describe("createInbox", () => {
     expect(texts).toEqual(["look\n[The image could not be downloaded]", "hi"]);
   });
 
-  it("finishes one message before the next, but lets a stop through", async () => {
+  it("finishes one message before the next, but lets a stop through, which drops what waits", async () => {
     let finish = () => {};
     dispatch.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)));
     await quietRouter(async (routerBase) => {
@@ -132,12 +140,72 @@ describe("createInbox", () => {
       inbox(message("wamid.e"));
       const texts = () => dispatch.mock.calls.map((c) => c[0].ctx.BodyForAgent);
       await vi.waitFor(() => expect(texts()).toEqual(["hi"]));
-      inbox(message("wamid.f", { text: { body: "second" } }));
+      inbox(message("wamid.f", { text: { body: "waiting" } }));
       inbox(message("wamid.f2", { text: { body: "/stop" } }));
+      inbox(message("wamid.f3", { text: { body: "after" } }));
       await vi.waitFor(() => expect(texts()).toEqual(["hi", "/stop"]));
       finish();
-      await vi.waitFor(() => expect(texts()).toEqual(["hi", "/stop", "second"]));
+      await vi.waitFor(() => expect(texts()).toEqual(["hi", "/stop", "after"]));
     });
+  });
+});
+
+describe("stop", () => {
+  it("holds back the answer of a message that was still being prepared", async () => {
+    const sent: string[] = [];
+    await withServer(
+      (req, res) =>
+        void readAll(req).then((body) => {
+          sent.push(JSON.parse(body.toString()).text?.body ?? "");
+          res.end("{}");
+        }),
+      async (routerBase) => {
+        const account = accountWith({ routerBase });
+        const inbox = createInbox({ account, log: vi.fn(), onOutbound: vi.fn() });
+        let answer = async () => {};
+        dispatch.mockImplementationOnce(
+          ({ dispatcherOptions }) =>
+            new Promise<void>((resolve) => {
+              answer = async () => {
+                await dispatcherOptions.deliver({ text: "late answer" });
+                resolve();
+              };
+            }),
+        );
+        dispatch.mockImplementationOnce(async ({ dispatcherOptions }) => {
+          await dispatcherOptions.deliver({ text: "stopped" });
+        });
+        inbox(message("wamid.s1"));
+        await vi.waitFor(() => expect(dispatch).toHaveBeenCalledOnce());
+        inbox(message("wamid.s2", { text: { body: "stop" } }));
+        await vi.waitFor(() => expect(sent).toContain("stopped"));
+        await answer();
+        await new Promise((r) => setTimeout(r, 30));
+      },
+    );
+    expect(sent).not.toContain("late answer");
+  });
+});
+
+describe("operators", () => {
+  it("get every command, and don't take the basic ones from others", async () => {
+    const list = (sender: string) => ({ commands: { allowFrom: { "whatsapp-cloud": [sender] } } });
+    const run = async (body: string, operator: string) => {
+      dispatch.mockClear();
+      loadConfig.mockReturnValue({ ...configWith(), ...list(operator) });
+      await quietRouter(async (routerBase) => {
+        const account = accountWith({ routerBase });
+        createInbox({ account, log: vi.fn(), onOutbound: vi.fn() })(
+          message("wamid.o", { text: { body } }),
+        );
+        await vi.waitFor(() => expect(dispatch).toHaveBeenCalledOnce());
+      });
+      const { ctx, cfg } = dispatch.mock.calls[0]?.[0] ?? {};
+      return [ctx.CommandAuthorized, cfg.commands.allowFrom["whatsapp-cloud"]];
+    };
+    expect(await run("/verbose on", `+${SENDER}`)).toEqual([true, [`+${SENDER}`]]);
+    expect(await run("/verbose on", "+15550000009")).toEqual([false, ["+15550000009"]]);
+    expect(await run("/new", "+15550000009")).toEqual([true, ["*"]]);
   });
 });
 
@@ -272,7 +340,15 @@ describe("safety", () => {
     ]);
     const log = path.join(os.tmpdir(), "openclaw", "openclaw.log");
     await expect(send(log)).rejects.toThrow("can't be sent");
-    await expect(send(`file://${log}`)).rejects.toThrow("can't be sent");
+    for (const other of [
+      `file://${log}`,
+      `MEDIA: MEDIA:${log}`,
+      `~/${path.relative(os.homedir(), log)}`,
+    ]) {
+      await expect(send(other)).rejects.toThrow("can't be sent");
+    }
+    const download = path.join(os.tmpdir(), "openclaw", "downloads", "a.pdf");
+    await expect(send(download)).rejects.toThrow("no such file");
   });
 
   it("finds the same workspace as OpenClaw", () => {
@@ -284,6 +360,9 @@ describe("safety", () => {
       "/state/workspace-b",
       "/c",
     ]);
+    const cfg = { agents: { list } };
+    expect(workspaceFromRoots(cfg, ["/tmp", "/state/agents", "/c"])).toBe("/c");
+    expect(workspaceFromRoots(cfg, ["/tmp", "/state/agents"])).toBe("/state/workspace");
   });
 
   it("never puts everyone in one conversation", () => {

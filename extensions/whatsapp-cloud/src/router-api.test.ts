@@ -158,6 +158,18 @@ describe("router calls", () => {
     );
   });
 
+  it("sends a file without a type as text only when it is text", async () => {
+    await withRouter(
+      async (account, seen) => {
+        await uploadFile(account, { buffer: Buffer.from("a: 1"), fileName: "a.yaml" });
+        await uploadFile(account, { buffer: Buffer.from([0, 1, 255]), fileName: "a.bin" });
+        expect(seen[0]?.body).toContain("Content-Type: text/plain");
+        expect(seen[1]?.body).toContain("Content-Type: application/octet-stream");
+      },
+      () => ({ id: "777" }),
+    );
+  });
+
   it("says why the router refused", async () => {
     await withRouter(
       async (account) => {

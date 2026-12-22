@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import type { WhatsAppCloudAccount } from "./settings.js";
 
 /**
@@ -102,9 +103,14 @@ export async function uploadFile(
   if (file.buffer.byteLength > MAX_FILE_BYTES) {
     throw new Error("files can be at most 16 MB");
   }
-  const own = file.contentType?.split(";")[0]?.trim().toLowerCase() || "application/octet-stream";
+  const unknown = "application/octet-stream";
+  const own = file.contentType?.split(";")[0]?.trim().toLowerCase() || unknown;
+  const looksLikeText = own === unknown && isUtf8(file.buffer) && !file.buffer.includes(0);
   // Meta takes text files as plain text only. The file keeps its name, so it still opens as CSV.
-  const mime = /^(text\/.+|application\/(json|xml|yaml|x-yaml))$/.test(own) ? "text/plain" : own;
+  const mime =
+    looksLikeText || /^(text\/.+|application\/(json|xml|yaml|x-yaml))$/.test(own)
+      ? "text/plain"
+      : own;
   const fileName = file.fileName?.trim() || "file";
   const form = new FormData();
   form.set("messaging_product", "whatsapp");

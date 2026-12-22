@@ -5,7 +5,8 @@ import {
   type OpenClawConfig,
 } from "openclaw/plugin-sdk";
 import { createInbox } from "./inbound.js";
-import { deliverFile, deliverText, TEXT_LIMIT, workspaceOf } from "./send.js";
+import { getWhatsAppCloudRuntime } from "./runtime.js";
+import { deliverFile, deliverText, TEXT_LIMIT, workspaceFromRoots } from "./send.js";
 import {
   CHANNEL_ID,
   maskPhones,
@@ -98,17 +99,22 @@ export const whatsappCloudPlugin: ChannelPlugin<WhatsAppCloudAccount> = {
       const messageId = await deliverText(send.account, send.to, text, replyToId ?? undefined);
       return { channel: CHANNEL_ID, messageId };
     },
-    sendMedia: async ({ cfg, to, text, mediaUrl, replyToId }) => {
+    sendMedia: async ({ cfg, to, text, mediaUrl, mediaLocalRoots, replyToId }) => {
       const send = resolveSend(cfg, to);
       const replyTo = replyToId ?? undefined;
       if (!mediaUrl) {
         const messageId = await deliverText(send.account, send.to, text, replyTo);
         return { channel: CHANNEL_ID, messageId };
       }
-      const workspace = workspaceOf(cfg);
+      const workspace = workspaceFromRoots(cfg, mediaLocalRoots);
       const sent = await deliverFile(send.account, send.to, mediaUrl, text, { workspace, replyTo });
-      const textId = await deliverText(send.account, send.to, sent.rest);
-      return { channel: CHANNEL_ID, messageId: textId || sent.messageId };
+      // The file is out. An error now would make OpenClaw send it again.
+      await deliverText(send.account, send.to, sent.rest).catch((err) =>
+        getWhatsAppCloudRuntime()
+          .logging.getChildLogger({ channel: CHANNEL_ID })
+          .warn(maskPhones(`text after a file not sent: ${String(err)}`)),
+      );
+      return { channel: CHANNEL_ID, messageId: sent.messageId };
     },
   },
   status: {

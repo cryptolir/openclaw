@@ -6,7 +6,12 @@ import {
 import { downloadFile, MAX_FILE_BYTES, sendTyping } from "./router-api.js";
 import { getWhatsAppCloudRuntime } from "./runtime.js";
 import { deliverFile, deliverText, workspaceOf } from "./send.js";
-import { CHANNEL_ID, isSenderAllowed, type WhatsAppCloudAccount } from "./settings.js";
+import {
+  CHANNEL_ID,
+  isSenderAllowed,
+  normalizePhone,
+  type WhatsAppCloudAccount,
+} from "./settings.js";
 import type { CloudMessage } from "./webhook.js";
 
 /** WhatsApp hides "typing…" after 25 seconds. */
@@ -87,6 +92,21 @@ const isStop = (text: string): boolean =>
 export const isSafeCommand = (text: string): boolean =>
   isStop(text) || /^\/(new|reset)$/i.test(text.trim());
 
+/** The Agent's operators on this channel, who may use every chat command. */
+function isOperator(cfg: OpenClawConfig, sender: string): boolean {
+  const list = cfg.commands?.allowFrom?.[CHANNEL_ID] ?? [];
+  return list.some((entry) => String(entry).trim() === "*" || normalizePhone(entry) === sender);
+}
+
+/** A list of operators would otherwise take /new, /reset and /stop away from everyone else. */
+const withSafeCommands = (cfg: OpenClawConfig): OpenClawConfig => ({
+  ...cfg,
+  commands: {
+    ...cfg.commands,
+    allowFrom: { ...cfg.commands?.allowFrom, [CHANNEL_ID]: ["*"] },
+  },
+});
+
 export type InboundContext = {
   account: WhatsAppCloudAccount;
   /** Already masks phone numbers. */
@@ -133,10 +153,14 @@ export async function answerMessage(
   message: CloudMessage,
   prepared: { text: string; file?: SavedFile },
   { account, log, onOutbound }: InboundContext,
+  /** The person said stop after this message. */
+  isStopped: () => boolean,
 ): Promise<void> {
   const core = getWhatsAppCloudRuntime();
   // Read for each message: a new model or prompt setting doesn't restart the channel.
-  const cfg = core.config.loadConfig();
+  const loaded = core.config.loadConfig();
+  const safeCommand = isSafeCommand(prepared.text);
+  const cfg = safeCommand ? withSafeCommands(loaded) : loaded;
   const { sender } = message;
   const address = `${CHANNEL_ID}:${sender}`;
   const route = core.channel.routing.resolveAgentRoute({
@@ -174,7 +198,7 @@ export async function answerMessage(
     SenderName: message.senderName,
     SenderId: sender,
     SenderE164: `+${sender}`,
-    CommandAuthorized: isSafeCommand(prepared.text),
+    CommandAuthorized: safeCommand || isOperator(loaded, sender),
     GroupSystemPrompt: contactPrompt(account.humanContact),
     Provider: CHANNEL_ID,
     Surface: CHANNEL_ID,
@@ -211,6 +235,9 @@ export async function answerMessage(
       dispatcherOptions: {
         ...prefixOptions,
         deliver: async (payload) => {
+          if (isStopped()) {
+            return;
+          }
           await deliverReply(payload, { account, to: sender, workspace, log });
           onOutbound();
         },
@@ -262,16 +289,21 @@ async function deliverReply(
  */
 export function createInbox(ctx: InboundContext): (message: CloudMessage) => void {
   const waiting = new Map<string, Promise<void>>();
-  const handle = async (message: CloudMessage): Promise<void> => {
+  /** How often each person said stop. OpenClaw stops only what it has already been given. */
+  const stops = new Map<string, number>();
+  const handle = async (message: CloudMessage, stopsBefore: number): Promise<void> => {
+    const isStopped = () => (stops.get(message.sender) ?? 0) !== stopsBefore;
     try {
-      const prepared = await prepareMessage(message, ctx);
-      if (prepared) {
-        await answerMessage(message, prepared, ctx);
+      const prepared = isStopped() ? null : await prepareMessage(message, ctx);
+      if (prepared && !isStopped()) {
+        await answerMessage(message, prepared, ctx, isStopped);
       }
     } catch (err) {
       ctx.log(`message not answered: ${String(err)}`);
       // The router already has its 200 and won't send it again.
-      await deliverText(ctx.account, message.sender, FAILED_REPLY).catch(() => undefined);
+      if (!isStopped()) {
+        await deliverText(ctx.account, message.sender, FAILED_REPLY).catch(() => undefined);
+      }
     }
   };
   return (message) => {
@@ -279,11 +311,15 @@ export function createInbox(ctx: InboundContext): (message: CloudMessage) => voi
       ctx.log("message dropped: sender is not on this Agent's list");
       return;
     }
+    const stopsBefore = stops.get(message.sender) ?? 0;
     if (isStop(readContent(message.raw)?.text ?? "")) {
-      void handle(message);
+      stops.set(message.sender, stopsBefore + 1);
+      void handle(message, stopsBefore + 1);
       return;
     }
-    const next = (waiting.get(message.sender) ?? Promise.resolve()).then(() => handle(message));
+    const next = (waiting.get(message.sender) ?? Promise.resolve()).then(() =>
+      handle(message, stopsBefore),
+    );
     waiting.set(message.sender, next);
     void next.then(() => {
       if (waiting.get(message.sender) === next) {

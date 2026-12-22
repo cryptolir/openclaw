@@ -71,6 +71,7 @@ A message that was already received, or is more than 15 minutes old, gets 200 an
   files are still shared by everyone who writes to it.
 - People can use `/new`, `/reset` and `/stop`. All other chat commands are off, also for owners, until
   `commands.allowFrom["whatsapp-cloud"]` lists the phone numbers that may use them.
+- A stop also drops the messages of that person that were still waiting.
 - Being on the list gives no owner rights. Name owners in `commands.ownerAllowFrom` or `tools.elevated.allowFrom`.
 - Files are sent only from the Agent's workspace, the temp folder and OpenClaw's `media/outbound` and `media/browser`.
   Never from `agents/` (keys, conversations) or `media/inbound` (what other people sent).
