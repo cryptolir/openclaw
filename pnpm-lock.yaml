@@ -561,6 +561,12 @@ importers:
         specifier: workspace:*
         version: link:../..
 
+  extensions/whatsapp-cloud:
+    devDependencies:
+      openclaw:
+        specifier: workspace:*
+        version: link:../..
+
   extensions/zalo:
     dependencies:
       undici:

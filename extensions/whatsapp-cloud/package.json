@@ -1,0 +1,24 @@
+{
+  "name": "@openclaw/whatsapp-cloud",
+  "version": "2026.2.19",
+  "private": true,
+  "description": "OpenClaw WhatsApp Cloud channel plugin, through the AgentGlob WhatsApp router",
+  "type": "module",
+  "devDependencies": {
+    "openclaw": "workspace:*"
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ],
+    "channel": {
+      "id": "whatsapp-cloud",
+      "label": "WhatsApp Cloud",
+      "selectionLabel": "WhatsApp Cloud (AgentGlob router)",
+      "docsPath": "/channels/whatsapp-cloud",
+      "docsLabel": "whatsapp-cloud",
+      "blurb": "official WhatsApp numbers through the AgentGlob router.",
+      "order": 85
+    }
+  }
+}

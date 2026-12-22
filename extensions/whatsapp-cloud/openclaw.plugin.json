@@ -1,0 +1,11 @@
+{
+  "id": "whatsapp-cloud",
+  "name": "WhatsApp Cloud",
+  "description": "Official WhatsApp numbers through the AgentGlob WhatsApp router",
+  "channels": ["whatsapp-cloud"],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}
