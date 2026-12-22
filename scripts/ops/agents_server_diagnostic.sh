@@ -23,6 +23,9 @@
 #   - uncaught EPIPE / plugin (mcp-bridge) crash ................ P1
 #   - model not responding (typing-TTL / no-reply / timeout) .... P1
 #   - auth/token failure (401, setMyCommands) ................... P1
+#   - failed model calls in the last 24 h (model_failures.py): no
+#     fallback, no credit, or a refused sign-in or key ......... P1
+#     otherwise, from 3 calls on ............................... P2
 #   - provider model-discovery timeout (e.g. venice) ............ P2
 #   - disk free < DISK_FREE_WARN_GB (one image pull left) ....... P2
 #   - no docker log rotation (unbounded logs) ................... P2
@@ -577,7 +580,7 @@ REMOTE
 }
 
 # ── Run probes ───────────────────────────────────────────────────────────────
-TMP="$(mktemp "${TMPDIR:-/tmp}/agdiag.XXXXXX")"; trap 'rm -f "$TMP"' EXIT
+TMP="$(mktemp "${TMPDIR:-/tmp}/agdiag.XXXXXX")"; FAILS="$(mktemp "${TMPDIR:-/tmp}/agfails.XXXXXX")"; trap 'rm -f "$TMP" "$FAILS"' EXIT
 echo "AgentGlob fleet diagnostic — $(date '+%Y-%m-%d %H:%M:%S %Z')"
 echo "Hosts:$SELECT    log-window: ${LOG_SINCE}"
 for h in $SELECT; do
@@ -592,8 +595,17 @@ for h in $SELECT; do
     # 2026-12-04 a syntax error cut the probe after the server-health section on every host.
     grep -q "^METRIC|$h|reachable|" <<< "$out" \
       || echo "ISSUE|P0|$h|-|Scan stopped part-way|The probe on this host ended before its last line, so the checks after that point did NOT run and their silence means nothing. Run the probe by hand with its errors shown to see why." >>"$TMP"
+    # Failed model calls in the last 24 h: an Agent whose provider refuses it still looks healthy above.
+    fails="$(ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "root@${ip}" \
+      "HOST_NAME='${h}' timeout 300 python3 - collect" 2>/dev/null <"$SCRIPT_DIR/model_failures.py")"
+    grep '^MODELFAIL' <<< "$fails" >>"$FAILS"
+    grep -q "^MODELFAIL_END|$h$" <<< "$fails" \
+      || echo "ISSUE|P2|$h|-|Model failure scan did not finish|model_failures.py gave no last line on this host, so failed model calls there are not in this report." >>"$TMP"
   else echo "ISSUE|P0|$h|-|Host unreachable|SSH to ${ip} failed or returned nothing (down, overloaded, or key/network issue)." >>"$TMP"; fi
 done
+
+python3 "$SCRIPT_DIR/model_failures.py" report <"$FAILS" >>"$TMP" \
+  || echo "ISSUE|P2|-|-|Model failure report failed|model_failures.py report exited with an error, so failed model calls are not in this report." >>"$TMP"
 
 # ── Merge model-connectivity issues (state file from models_connectivity_check.sh,
 #    run by cron at 05:50; ignored when stale > 6 h) ───────────────────────────
