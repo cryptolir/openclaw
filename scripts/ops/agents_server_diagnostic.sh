@@ -95,6 +95,8 @@ WORKSPACE_DIR_WARN_MB=500 # MiB per-agent workspace/ dir → P1
 #     by the EU host older provisioning template; zero readers in openclaw src/
 #     or skills/ (verified 2026-08-09), i.e. dead entries rather than a
 #     forwarding bug.
+#   OPENCLAW_CONFIG_LOCKED, OPENCLAW_WORKSPACE_LOCKED - marks for the config-lock
+#     check below. Host-only on purpose: nothing in the container reads them.
 #
 # Deliberately NOT silenced, because they DO have readers and so a missing
 # forward is a real fault: GEMINI_API_KEY (16 refs). RPC_URL was listed here too
@@ -102,7 +104,7 @@ WORKSPACE_DIR_WARN_MB=500 # MiB per-agent workspace/ dir → P1
 # from the global env and from every agent, so there is nothing left to flag.
 # run of this check found GEMINI_API_KEY on an EU agent with no compose entry -
 # a fifth instance of the OB-21 class, which is the whole point of the check.
-ENV_FORWARD_IGNORE="OPENCLAW_IMAGE OPENCLAW_CONFIG_DIR OPENCLAW_WORKSPACE_DIR OPENCLAW_GATEWAY_PORT OPENCLAW_BRIDGE_PORT OPENCLAW_GATEWAY_BIND OPENCLAW_HOME_VOLUME OPENCLAW_EXTRA_MOUNTS OPENCLAW_DOCKER_APT_PACKAGES NVIDIA_API_KEY WALLET_PRIVATE_KEY RAIN_API_KEY HYPERLIQUID_PRIVATE_KEY GOG_KEYRING_PASSWORD GOG_KEYRING_BACKEND"
+ENV_FORWARD_IGNORE="OPENCLAW_IMAGE OPENCLAW_CONFIG_DIR OPENCLAW_WORKSPACE_DIR OPENCLAW_GATEWAY_PORT OPENCLAW_BRIDGE_PORT OPENCLAW_GATEWAY_BIND OPENCLAW_HOME_VOLUME OPENCLAW_EXTRA_MOUNTS OPENCLAW_DOCKER_APT_PACKAGES NVIDIA_API_KEY WALLET_PRIVATE_KEY RAIN_API_KEY HYPERLIQUID_PRIVATE_KEY GOG_KEYRING_PASSWORD GOG_KEYRING_BACKEND OPENCLAW_CONFIG_LOCKED OPENCLAW_WORKSPACE_LOCKED"
 
 # ── Args ─────────────────────────────────────────────────────────────────────
 SELECT="" ; WRITE=1

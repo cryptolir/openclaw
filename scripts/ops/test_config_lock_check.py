@@ -136,6 +136,34 @@ class ConfigLock(unittest.TestCase):
         self.assertEqual(before, after)
 
 
+class MarksAreHostOnly(unittest.TestCase):
+    """A healthy locked Agent must not be reported as "Key in docker.env never reaches the container"."""
+
+    def missing_keys(self, env):
+        with open(os.path.join(HERE, "agents_server_diagnostic.sh"), encoding="utf-8") as f:
+            text = f.read()
+        ignore = next(l for l in text.splitlines() if l.startswith("ENV_FORWARD_IGNORE="))
+        start = text.index("  # ── env forwarding:")
+        body = text[start:text.index("  # ── per-agent disk:", start)]
+        with tempfile.TemporaryDirectory() as tmp:
+            docker = os.path.join(tmp, "docker")
+            with open(docker, "w") as f:
+                f.write("#!/bin/sh\necho PATH=/bin\n")
+            os.chmod(docker, 0o755)
+            envf = os.path.join(tmp, "docker.env")
+            with open(envf, "w") as f:
+                f.write(env)
+            code = f"H=test agent=bob cname=bob-openclaw-gateway-1 envf={envf}\n{ignore}\nem(){{ printf '%s\\n' \"$*\"; }}\n{body}"
+            r = subprocess.run(["bash", "-c", code], capture_output=True, text=True,
+                               env={"PATH": tmp + ":" + os.environ["PATH"]})
+        self.assertEqual(r.stderr, "")
+        return r.stdout
+
+    def test_the_marks_are_not_reported(self):
+        self.assertEqual(self.missing_keys("OPENCLAW_CONFIG_LOCKED=1\nOPENCLAW_WORKSPACE_LOCKED=1\n"), "")
+        self.assertIn("NEW_KEY", self.missing_keys("OPENCLAW_CONFIG_LOCKED=1\nNEW_KEY=1\n"))
+
+
 class ConfigPathPinned(unittest.TestCase):
     """K9: both compose services set the path, so no .env file the Agent writes can move it."""
 

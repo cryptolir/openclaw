@@ -48,6 +48,28 @@ describe("openclaw config settle", () => {
     );
   });
 
+  it("checks a field that must be an address, or must not be one, without its key", async () => {
+    await withConfig(
+      JSON.stringify({
+        cron: { webhook: "${SETTLE_TEST_BOT}" },
+        channels: { telegram: { botToken: "${SETTLE_TEST_BOT}" } },
+      }),
+      async (file) => {
+        await settleConfigFile();
+        const after = await json(file);
+        expect(after.plugins.entries.telegram.enabled).toBe(true);
+        expect(after.cron.webhook).toBe("${SETTLE_TEST_BOT}");
+      },
+    );
+    await withConfig(
+      JSON.stringify({ channels: { imessage: { remoteHost: "${SETTLE_TEST_BOT}" } } }),
+      async (file) => {
+        await settleConfigFile();
+        expect((await json(file)).channels.imessage.remoteHost).toBe("${SETTLE_TEST_BOT}");
+      },
+    );
+  });
+
   // Dashboard plan config-lock.md K15.
   it("config-lock-refuses-include, at any depth", async () => {
     const raw = JSON.stringify({ channels: { telegram: { $include: "./mine.json" } } });

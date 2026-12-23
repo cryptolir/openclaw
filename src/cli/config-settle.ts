@@ -18,20 +18,34 @@ function hasInclude(value: unknown): boolean {
   return isPlainObject(value) && (INCLUDE_KEY in value || Object.values(value).some(hasInclude));
 }
 
+/** The checks want an address in some fields (`cron.webhook`) and a plain word in others. */
+const STAND_INS = [
+  (name: string) => `https://settle-stand-in.invalid/${name}`,
+  (name: string) => `settle-stand-in-${name}`,
+];
+
 /**
  * A config may name a key as `${NAME}`. Settle runs without keys, so each missing one gets a stand-in
- * for this process only. The writer puts `${NAME}` back; `assertNoStandIns` proves that it did.
+ * for this process only: the first kind with which the config is valid. The writer puts `${NAME}` back;
+ * `assertNoStandIns` proves that it did.
  */
-function standInForMissingEnv(raw: string, env: NodeJS.ProcessEnv): string[] {
-  const standIns: string[] = [];
-  for (const [, name] of raw.matchAll(ENV_REF)) {
-    if (!env[name]) {
-      const value = `settle-stand-in-${name}`;
-      env[name] = value;
-      standIns.push(value);
+async function standInForMissingEnv(raw: string, env: NodeJS.ProcessEnv): Promise<string[]> {
+  const missing = [...new Set([...raw.matchAll(ENV_REF)].map(([, name]) => name))].filter(
+    (name) => !env[name],
+  );
+  if (missing.length === 0) {
+    return [];
+  }
+  for (const standIn of STAND_INS) {
+    for (const name of missing) {
+      env[name] = standIn(name);
+    }
+    const snapshot = await readConfigFileSnapshot();
+    if (snapshot.valid || snapshot.legacyIssues.length > 0) {
+      break;
     }
   }
-  return standIns;
+  return missing.map((name) => env[name] ?? "");
 }
 
 function assertNoStandIns(configPath: string, before: string, standIns: string[]): void {
@@ -50,7 +64,7 @@ export async function settleConfigFile(): Promise<{ changes: string[] }> {
   if (hasInclude(first.parsed)) {
     throw new Error(`The config uses ${INCLUDE_KEY}. Put everything in one file first.`);
   }
-  const standIns = standInForMissingEnv(first.raw, process.env);
+  const standIns = await standInForMissingEnv(first.raw, process.env);
   const changes = await migrateLegacyConfigFile(
     standIns.length > 0 ? await readConfigFileSnapshot() : first,
   );
