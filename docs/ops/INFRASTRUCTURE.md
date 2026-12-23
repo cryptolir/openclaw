@@ -119,8 +119,8 @@ Owner decision, 2026-12-23. Long form: dashboard `AGENTGLOB_SYSTEM_V1_ARCHITECTU
   keys from its server's `/opt/openclaw/.env`, so it can start being used. Shared on purpose; the accounts are watched.
 - **Own key:** a customer can replace any of them, per Agent today. For a whole Org it is planned, not built.
 - An own key wins and must survive a redeploy. Order: own, then the Org's, then shared. The Agent's
-  `docker.env` says which, names only (`OPENCLAW_CORE_KEY_SOURCES`), once dashboard PR 1097 is live; until then a redeploy
-  can put the shared key back. Design: dashboard `docs/plans/active/agent-ai-keys.md`. The keys in the set: dashboard `docs/TERMINOLOGY.md`, "Core Package".
+  `docker.env` says which, names only (`OPENCLAW_CORE_KEY_SOURCES`). Live since 2026-12-23 (dashboard v2026.12.23.7, PR 1097);
+  an Agent gets that line on its next redeploy. Design: dashboard `docs/plans/active/agent-ai-keys.md`. The keys in the set: dashboard `docs/TERMINOLOGY.md`, "Core Package".
 
 ### 2.4 V1 contracts & acceptance
 
