@@ -73,11 +73,17 @@ export async function settleConfigFile(): Promise<{ changes: string[] }> {
   return { changes };
 }
 
+/**
+ * What this image can live with, for the dashboard: 2 = `exec-approvals.json` may be root's too, and
+ * OPENCLAW_CONFIG_LOCK is known. An older image prints no number, and the dashboard won't lock on it.
+ */
+const CONFIG_LOCK_STAGE = 2;
+
 /** Prints one JSON line, for the dashboard. Change notes name settings, never their values. */
 export async function runConfigSettle(runtime: RuntimeEnv): Promise<void> {
   try {
     const { changes } = await settleConfigFile();
-    runtime.log(JSON.stringify({ ok: true, changes }));
+    runtime.log(JSON.stringify({ ok: true, changes, lockStage: CONFIG_LOCK_STAGE }));
   } catch (err) {
     runtime.error(
       JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }),

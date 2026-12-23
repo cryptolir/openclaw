@@ -7,6 +7,7 @@
 
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { allowedByConfigLock } from "../config/config-lock.js";
 import type { OpenClawConfig } from "../config/config.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { isPathInsideWithRealpath } from "../security/scan-paths.js";
@@ -154,6 +155,11 @@ export async function loadInternalHooks(
         log.error(
           `Handler module path resolves outside workspaceDir after symlink resolution: ${rawModule}`,
         );
+        continue;
+      }
+
+      if (!allowedByConfigLock([path.dirname(modulePath), modulePath])) {
+        log.error(`Ignoring hook handler ${rawModule}: root must own it`);
         continue;
       }
 

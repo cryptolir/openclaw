@@ -126,6 +126,22 @@ class ConfigLock(unittest.TestCase):
         self.mark("OPENCLAW_CONFIG_LOCKED=1\nOPENCLAW_WORKSPACE_LOCKED=keep-memory\n")
         self.assertEqual(self.run_block(), "")
 
+    def test_stage_two(self):
+        plugin = os.path.join(self.root, "extensions", "mcp-bridge")
+        approvals = os.path.join(self.root, "exec-approvals.json")
+        self.folder(plugin, 0o755, 0)
+        self.folder(os.path.dirname(plugin), 0o755, 0)
+        self.put(os.path.join(plugin, "index.js"), 0o644, uid=1000)
+        self.put(approvals, 0o600, uid=1000)
+        self.assertEqual(self.run_block(), "")
+        self.mark("OPENCLAW_CONFIG_LOCKED=1\nOPENCLAW_CONFIG_LOCK=1\n")
+        self.finding("exec-approvals.json is owner:mode 1000:600", "index.js is not only root's")
+        os.remove(approvals)  # fs.protected_regular=2 refuses root's open of it in the sticky folder
+        self.put(approvals, 0o640)
+        self.put(os.path.join(plugin, "index.js"), 0o644)
+        os.symlink("index.js", os.path.join(plugin, "bin"))
+        self.assertEqual(self.run_block(), "")
+
     def test_a_failed_probe_is_not_silence(self):
         self.assertIn("ISSUE|P2|test|bob|Config lock probe failed", self.run_block(EXEC_FAILS="1"))
 
@@ -172,6 +188,12 @@ class ConfigPathPinned(unittest.TestCase):
             text = f.read()
         self.assertEqual(text.count("      OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json\n"), 2)
         self.assertEqual(text.count("      OPENCLAW_STATE_DIR: /home/node/.openclaw\n"), 2)
+
+    def test_the_stage_two_switch(self):
+        """K11: named even when empty, so no .env file can set it."""
+        with open(os.path.join(HERE, "..", "..", "docker-compose.yml"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(text.count("      OPENCLAW_CONFIG_LOCK: ${OPENCLAW_CONFIG_LOCK:-}\n"), 2)
 
 
 if __name__ == "__main__":

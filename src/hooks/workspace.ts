@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { MANIFEST_KEY } from "../compat/legacy-names.js";
+import { allowedByConfigLock } from "../config/config-lock.js";
 import type { OpenClawConfig } from "../config/config.js";
 import { isPathInsideWithRealpath } from "../security/scan-paths.js";
 import { CONFIG_DIR, resolveUserPath } from "../utils.js";
@@ -209,6 +210,15 @@ export function loadHookEntriesFromDir(params: {
   });
 }
 
+/** Config lock: a hook is code the gateway runs, so one the Agent could have written is not loaded. */
+function hookAllowed(hook: Hook): boolean {
+  const owned = allowedByConfigLock([hook.baseDir, hook.filePath, hook.handlerPath]);
+  if (!owned) {
+    console.warn(`[hooks] Ignoring hook "${hook.name}" in ${hook.baseDir}: root must own it`);
+  }
+  return owned;
+}
+
 function loadHookEntries(
   workspaceDir: string,
   opts?: {
@@ -249,16 +259,16 @@ function loadHookEntries(
 
   const merged = new Map<string, Hook>();
   // Precedence: extra < bundled < managed < workspace (workspace wins)
-  for (const hook of extraHooks) {
+  for (const hook of extraHooks.filter(hookAllowed)) {
     merged.set(hook.name, hook);
   }
   for (const hook of bundledHooks) {
     merged.set(hook.name, hook);
   }
-  for (const hook of managedHooks) {
+  for (const hook of managedHooks.filter(hookAllowed)) {
     merged.set(hook.name, hook);
   }
-  for (const hook of workspaceHooks) {
+  for (const hook of workspaceHooks.filter(hookAllowed)) {
     merged.set(hook.name, hook);
   }
 

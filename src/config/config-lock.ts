@@ -37,3 +37,22 @@ export function isConfigLocked(
     return false;
   }
 }
+
+/**
+ * Stage 2 (config-lock.md §4): compose sets this on a locked Agent, so the Agent can't turn it off for the
+ * next start. Then the gateway loads only plugins and hooks that root owns.
+ */
+export function isConfigLockEnforced(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.OPENCLAW_CONFIG_LOCK === "1";
+}
+
+/** Under the lock, code the Agent could have written is not loaded: root must own every path, and only root may write it. */
+export function allowedByConfigLock(paths: string[]): boolean {
+  return (
+    !isConfigLockEnforced() ||
+    paths.every((p) => {
+      const stat = fs.statSync(p, { throwIfNoEntry: false });
+      return stat?.uid === 0 && (stat.mode & 0o022) === 0;
+    })
+  );
+}
