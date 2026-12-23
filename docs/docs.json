@@ -882,6 +882,7 @@
                 "group": "Messaging platforms",
                 "pages": [
                   "channels/whatsapp",
+                  "channels/whatsapp-cloud",
                   "channels/telegram",
                   "channels/discord",
                   "channels/irc",
