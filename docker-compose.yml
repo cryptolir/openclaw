@@ -9,6 +9,9 @@ services:
       # these two, one line there would point the gateway at another config.
       OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
       OPENCLAW_STATE_DIR: /home/node/.openclaw
+      # Config lock stage 2 (K11): 1 = load only plugins that root owns. The dashboard sets it in docker.env
+      # when it locks the Agent. Named here even when empty, so no .env file can set it.
+      OPENCLAW_CONFIG_LOCK: ${OPENCLAW_CONFIG_LOCK:-}
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN}
       OPENCLAW_SKIP_BROWSER_CONTROL_SERVER: ${OPENCLAW_SKIP_BROWSER_CONTROL_SERVER:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
@@ -173,6 +176,7 @@ services:
       # these two, one line there would point the gateway at another config.
       OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
       OPENCLAW_STATE_DIR: /home/node/.openclaw
+      OPENCLAW_CONFIG_LOCK: ${OPENCLAW_CONFIG_LOCK:-}
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN}
       OPENCLAW_SKIP_BROWSER_CONTROL_SERVER: ${OPENCLAW_SKIP_BROWSER_CONTROL_SERVER:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY}

@@ -367,7 +367,8 @@ for cname in $(docker ps --format '{{.Names}}' | grep -- '-openclaw-gateway-1' 2
 done
 # >>> config-lock (dashboard plan docs/plans/active/config-lock.md, K18)
 # The mark is the root-only docker.env line OPENCLAW_CONFIG_LOCKED=1, plus OPENCLAW_WORKSPACE_LOCKED=1 (or =keep-memory, for an
-# Agent that owns its MEMORY.md) when its instruction files are locked too. The probe runs as the Agent's
+# Agent that owns its MEMORY.md) when its instruction files are locked too, and OPENCLAW_CONFIG_LOCK=1
+# (which also reaches the gateway) when its plugins and allowed commands are locked. The probe runs as the Agent's
 # own user and only looks: it must never try a write, which would change a file on a broken lock.
 # The folder itself is writable on purpose; what protects a file is root as its owner, no write for
 # others, and a root-owned sticky folder around it.
@@ -384,6 +385,11 @@ CONFIG_LOCK_PROBE='
   want "$R/openclaw.json" 0 640
   want "$R/.env" 0 640
   want "$R/hooks" 0 755
+  if [ "$2" = 1 ]; then # stage 2: the allowed commands and the plugins are root'"'"'s too
+    want "$R/exec-approvals.json" 0 640
+    want "$R/extensions" 0 755
+    find "$R/extensions" ! -type l \( ! -uid 0 -o -perm /022 \) 2>/dev/null | head -3 | sed "s/$/ is not only root'"'"'s/"
+  fi
   if [ -n "$1" ] && [ "$1" != 0 ]; then
     W="$R/workspace"
     want "$W" 0 1775
@@ -400,7 +406,8 @@ for cname in $(docker ps --format '{{.Names}}' | grep -- '-openclaw-gateway-1' 2
   lenv="${CONFIG_LOCK_AGENTS:-/root/.openclaw/agents}/${agent}/docker.env"
   grep -qx 'OPENCLAW_CONFIG_LOCKED=1' "$lenv" 2>/dev/null || continue
   lws=$(sed -n 's/^OPENCLAW_WORKSPACE_LOCKED=//p' "$lenv" | tail -1)
-  lout=$(docker exec -u 1000 "$cname" sh -c "$CONFIG_LOCK_PROBE" probe "$lws" 2>/dev/null)
+  lst2=$(sed -n 's/^OPENCLAW_CONFIG_LOCK=//p' "$lenv" | tail -1)
+  lout=$(docker exec -u 1000 "$cname" sh -c "$CONFIG_LOCK_PROBE" probe "$lws" "$lst2" 2>/dev/null)
   case "$lout" in
     PROBED) ;;  # healthy
     *PROBED)

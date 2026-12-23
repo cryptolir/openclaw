@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isConfigLockEnforced } from "../config/config-lock.js";
 import { isPathInsideWithRealpath } from "../security/scan-paths.js";
 import { resolveConfigDir, resolveUserPath } from "../utils.js";
 import { resolveBundledPluginsDir } from "./bundled-dir.js";
@@ -34,6 +35,10 @@ export type PluginDiscoveryResult = {
 function currentUid(overrideUid?: number | null): number | null {
   if (overrideUid !== undefined) {
     return overrideUid;
+  }
+  // Config lock: a plugin of the gateway's own user could have been put there by the Agent.
+  if (isConfigLockEnforced()) {
+    return 0;
   }
   if (process.platform === "win32") {
     return null;
@@ -171,7 +176,7 @@ function formatCandidateBlockMessage(issue: CandidateBlockIssue): string {
   if (issue.reason === "path_world_writable") {
     return `blocked plugin candidate: world-writable path (${issue.targetPath}, mode=${formatPosixMode(issue.modeBits ?? 0)})`;
   }
-  return `blocked plugin candidate: suspicious ownership (${issue.targetPath}, uid=${issue.foundUid}, expected uid=${issue.expectedUid} or root)`;
+  return `blocked plugin candidate: suspicious ownership (${issue.targetPath}, uid=${issue.foundUid}, expected ${issue.expectedUid === 0 ? "root" : `uid=${issue.expectedUid} or root`})`;
 }
 
 function isUnsafePluginCandidate(params: {

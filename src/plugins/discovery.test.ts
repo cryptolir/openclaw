@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { resolveBundledPluginsDir } from "./bundled-dir.js";
 import { discoverOpenClawPlugins } from "./discovery.js";
 
 const tempDirs: string[] = [];
@@ -246,6 +247,61 @@ describe("discoverOpenClawPlugins", () => {
       expect(result.diagnostics.some((diag) => diag.message.includes("suspicious ownership"))).toBe(
         true,
       );
+    },
+  );
+
+  // Dashboard plan config-lock.md K11.
+  it.runIf(process.platform !== "win32" && typeof process.getuid === "function")(
+    "config-lock-plugin-root-only: a plugin of the Agent's user is not loaded, wherever it sits",
+    async () => {
+      const stateDir = makeTempDir();
+      const workspaceDir = path.join(stateDir, "workspace");
+      const extraDir = path.join(stateDir, "extra");
+      const files = [
+        path.join(stateDir, "extensions", "telegram.ts"), // the id of a bundled one
+        path.join(workspaceDir, ".openclaw", "extensions", "dropped.ts"),
+        path.join(extraDir, "listed.ts"),
+      ];
+      for (const file of files) {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, "export default function () {}", "utf-8");
+      }
+      const root = process.getuid?.() === 0;
+      const discover = () =>
+        withStateDir(stateDir, async () => {
+          const found = discoverOpenClawPlugins({ workspaceDir, extraPaths: [extraDir] });
+          return { ...found, candidates: found.candidates.filter((c) => c.origin !== "bundled") };
+        });
+      const prev = process.env.OPENCLAW_CONFIG_LOCK;
+      const prevBundled = process.env.OPENCLAW_BUNDLED_PLUGINS_DIR;
+      try {
+        delete process.env.OPENCLAW_CONFIG_LOCK;
+        expect((await discover()).candidates).toHaveLength(3);
+        process.env.OPENCLAW_CONFIG_LOCK = "1";
+        if (root) {
+          expect((await discover()).candidates).toHaveLength(3);
+          files.forEach((file) => fs.chownSync(file, 1000, 1000));
+        }
+        const locked = await discover();
+        expect(locked.candidates).toHaveLength(0);
+        expect(locked.diagnostics.filter((d) => d.message.includes("expected root"))).toHaveLength(
+          3,
+        );
+        // What counts as bundled skips the owner check, so a .env line must not decide it.
+        process.env.OPENCLAW_BUNDLED_PLUGINS_DIR = extraDir;
+        expect(resolveBundledPluginsDir()).not.toBe(extraDir);
+      } finally {
+        if (prevBundled === undefined) {
+          delete process.env.OPENCLAW_BUNDLED_PLUGINS_DIR;
+        } else {
+          process.env.OPENCLAW_BUNDLED_PLUGINS_DIR = prevBundled;
+        }
+        if (prev === undefined) {
+          delete process.env.OPENCLAW_CONFIG_LOCK;
+        } else {
+          process.env.OPENCLAW_CONFIG_LOCK = prev;
+        }
+      }
     },
   );
 });

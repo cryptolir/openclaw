@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { ConfigLockedError, isConfigLocked, isConfigLockedError } from "../config/config-lock.js";
 import { DEFAULT_AGENT_ID } from "../routing/session-key.js";
 import { expandHomePrefix } from "./home-dir.js";
 import { requestJsonlSocket } from "./jsonl-socket.js";
@@ -299,14 +300,32 @@ export function loadExecApprovals(): ExecApprovalsFile {
   }
 }
 
+/** Throws ConfigLockedError when the file is root's under the Config lock (dashboard plan config-lock.md §4). */
 export function saveExecApprovals(file: ExecApprovalsFile) {
   const filePath = resolveExecApprovalsPath();
+  if (isConfigLocked(filePath)) {
+    throw new ConfigLockedError();
+  }
   ensureDir(filePath);
   fs.writeFileSync(filePath, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
   try {
     fs.chmodSync(filePath, 0o600);
   } catch {
     // best-effort on platforms without chmod
+  }
+}
+
+/**
+ * A save the gateway makes on its own: "last used", the socket defaults, an "allow always" answer. On a
+ * locked Agent it is skipped, and the command that caused it goes on (K12).
+ */
+function saveExecApprovalsUnlessLocked(file: ExecApprovalsFile) {
+  try {
+    saveExecApprovals(file);
+  } catch (err) {
+    if (!isConfigLockedError(err)) {
+      throw err;
+    }
   }
 }
 
@@ -322,7 +341,7 @@ export function ensureExecApprovals(): ExecApprovalsFile {
       token: token && token.length > 0 ? token : generateToken(),
     },
   };
-  saveExecApprovals(updated);
+  saveExecApprovalsUnlessLocked(updated);
   return updated;
 }
 
@@ -457,7 +476,7 @@ export function recordAllowlistUse(
   );
   agents[target] = { ...existing, allowlist: nextAllowlist };
   approvals.agents = agents;
-  saveExecApprovals(approvals);
+  saveExecApprovalsUnlessLocked(approvals);
 }
 
 export function addAllowlistEntry(
@@ -479,7 +498,7 @@ export function addAllowlistEntry(
   allowlist.push({ id: crypto.randomUUID(), pattern: trimmed, lastUsedAt: Date.now() });
   agents[target] = { ...existing, allowlist };
   approvals.agents = agents;
-  saveExecApprovals(approvals);
+  saveExecApprovalsUnlessLocked(approvals);
 }
 
 export function minSecurity(a: ExecSecurity, b: ExecSecurity): ExecSecurity {
