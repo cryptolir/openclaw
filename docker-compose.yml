@@ -4,6 +4,11 @@ services:
     environment:
       HOME: /home/node
       TERM: xterm-256color
+      # Config lock (dashboard plan docs/plans/active/config-lock.md, K9): the gateway loads .env files the
+      # Agent can write (/app/.env, ~/.openclaw/.env), and a value set here wins over them. Without
+      # these two, one line there would point the gateway at another config.
+      OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
+      OPENCLAW_STATE_DIR: /home/node/.openclaw
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN}
       OPENCLAW_SKIP_BROWSER_CONTROL_SERVER: ${OPENCLAW_SKIP_BROWSER_CONTROL_SERVER:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
@@ -163,6 +168,11 @@ services:
     environment:
       HOME: /home/node
       TERM: xterm-256color
+      # Config lock (dashboard plan docs/plans/active/config-lock.md, K9): the gateway loads .env files the
+      # Agent can write (/app/.env, ~/.openclaw/.env), and a value set here wins over them. Without
+      # these two, one line there would point the gateway at another config.
+      OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
+      OPENCLAW_STATE_DIR: /home/node/.openclaw
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN}
       OPENCLAW_SKIP_BROWSER_CONTROL_SERVER: ${OPENCLAW_SKIP_BROWSER_CONTROL_SERVER:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY}

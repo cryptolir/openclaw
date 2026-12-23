@@ -363,6 +363,52 @@ for cname in $(docker ps --format '{{.Names}}' | grep -- '-openclaw-gateway-1' 2
     em "ISSUE|P1|$H|$agent|Secrets SNAPSHOT reachable from container|Plaintext .bak/.tmp snapshots of the secrets file are visible inside the container: ${snaps}. These predate the backups-out-of-mount change (dashboard PR #373) or were written by an old dashboard build. Move them: mkdir -p /root/.openclaw/backups && mv /root/.openclaw/agents/${agent}/docker.env.bak* /root/.openclaw/agents/${agent}/docker.env.tmp* /root/.openclaw/backups/ 2>/dev/null" ;
   fi
 done
+# >>> config-lock (dashboard plan docs/plans/active/config-lock.md, K18)
+# The mark is the root-only docker.env line CONFIG_LOCK=1, plus WORKSPACE_LOCK=1 (or =keep-memory, for an
+# Agent that owns its MEMORY.md) when its instruction files are locked too. The probe runs as the Agent's
+# own user and only looks: it must never try a write, which would change a file on a broken lock.
+# The folder itself is writable on purpose; what protects a file is root as its owner, no write for
+# others, and a root-owned sticky folder around it.
+CONFIG_LOCK_PROBE='
+  R="${CONFIG_LOCK_ROOT:-/home/node/.openclaw}"
+  want() { # path, owner, mode...
+    p="$1"; o="$2"; shift 2
+    [ -L "$p" ] && { echo "$p is a symlink"; return; }
+    s=$(stat -c "%u %a" "$p" 2>/dev/null) || { echo "$p is missing"; return; }
+    for m in "$@"; do [ "$s" = "$o $m" ] && return; done
+    echo "$p is owner:mode $(echo "$s" | tr " " ":")"
+  }
+  want "$R" 0 1775
+  want "$R/openclaw.json" 0 640
+  want "$R/.env" 0 640
+  want "$R/hooks" 0 755
+  if [ -n "$1" ] && [ "$1" != 0 ]; then
+    W="$R/workspace"
+    want "$W" 0 1775
+    want "$W/skills" 0 755
+    for f in AGENTS SOUL TOOLS IDENTITY USER HEARTBEAT BOOTSTRAP MEMORY; do
+      [ "$f" = MEMORY ] && [ "$1" = keep-memory ] && continue
+      want "$W/$f.md" 0 644
+    done
+    want "$W/memory.md" 0 644
+  fi
+  echo PROBED'
+for cname in $(docker ps --format '{{.Names}}' | grep -- '-openclaw-gateway-1' 2>/dev/null); do
+  agent="${cname%-openclaw-gateway-1}"
+  lenv="${CONFIG_LOCK_AGENTS:-/root/.openclaw/agents}/${agent}/docker.env"
+  grep -qx 'CONFIG_LOCK=1' "$lenv" 2>/dev/null || continue
+  lws=$(sed -n 's/^WORKSPACE_LOCK=//p' "$lenv" | tail -1)
+  lout=$(docker exec -u 1000 "$cname" sh -c "$CONFIG_LOCK_PROBE" probe "$lws" 2>/dev/null)
+  case "$lout" in
+    PROBED) ;;  # healthy
+    *PROBED)
+      lbad=$(sed '/^PROBED$/d' <<< "$lout" | tr '\n' ';' | tr '|' ' ')
+      em "ISSUE|P1|$H|$agent|Config lock is broken|This Agent is marked as locked, but it can change or replace a locked file: ${lbad} Something wrote there without keeping the owner. Check who changed the config before you lock it again: the lock keeps what is there. Then lock it from the dashboard." ;;
+    *)
+      em "ISSUE|P2|$H|$agent|Config lock probe failed|docker exec could not look at the locked files of ${cname}, so nothing says whether the lock holds." ;;
+  esac
+done
+# <<< config-lock
 # Invariant 17 precondition: the compose file itself still carries the shadow.
 if ! grep -q "empty.env:/home/node/.openclaw/docker.env:ro" /opt/openclaw/docker-compose.yml 2>/dev/null; then
   em "ISSUE|P1|$H|host|Compose file lost the secrets shadow line|/opt/openclaw/docker-compose.yml no longer mounts empty.env over docker.env. Every agent recreated from it will see its real secrets. Reconcile /opt/openclaw to the repo compose (which carries the line for both services)."
