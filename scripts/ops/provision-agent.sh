@@ -138,6 +138,13 @@ VENICE_API_KEY=\$(get_key VENICE_API_KEY "\${COMPOSE_DIR}/.env")
 BRAVE_API_KEY=\$(get_key BRAVE_API_KEY "\${COMPOSE_DIR}/.env")
 ELEVENLABS_API_KEY=\$(get_key ELEVENLABS_API_KEY "\${COMPOSE_DIR}/.env")
 
+# A config-locked folder (root-owned, sticky) without a docker.env: the plain writes and the
+# chown below would undo the lock (dashboard plan config-lock.md, §3.3).
+if [[ -k "\${AGENTS_DIR}/\${AGENT_ID}" ]]; then
+  echo "ERROR: \${AGENTS_DIR}/\${AGENT_ID} is config-locked. Unlock it in the dashboard first." >&2
+  exit 1
+fi
+
 # ── 4. Create directory structure ────────────────────────────────────────────
 mkdir -p "\${AGENTS_DIR}/\${AGENT_ID}/workspace"
 

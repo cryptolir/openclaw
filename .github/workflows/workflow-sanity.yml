@@ -76,6 +76,7 @@ jobs:
         run: |
           python3 scripts/ops/test_env_source_check.py
           python3 scripts/ops/test_shadow_source_check.py
+          sudo python3 scripts/ops/test_config_lock_check.py
           python3 scripts/ops/test_mount_source_check.py
           python3 scripts/ops/test_probe_complete.py
           python3 scripts/ops/test_no_pipe_into_grep_q.py
