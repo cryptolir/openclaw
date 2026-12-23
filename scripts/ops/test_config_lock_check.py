@@ -87,7 +87,7 @@ class ConfigLock(unittest.TestCase):
 
     def test_a_healthy_lock_is_quiet(self):
         self.assertEqual(self.run_block(), "")
-        self.mark("OPENCLAW_CONFIG_LOCKED=1\nWORKSPACE_LOCK=1\n")
+        self.mark("OPENCLAW_CONFIG_LOCKED=1\nOPENCLAW_WORKSPACE_LOCKED=1\n")
         self.assertEqual(self.run_block(), "")
 
     def test_an_agent_without_the_mark_is_not_checked(self):
@@ -116,14 +116,14 @@ class ConfigLock(unittest.TestCase):
     def test_a_late_instruction_file(self):
         self.put(os.path.join(self.ws, "USER.md"), 0o644, uid=1000)
         self.assertEqual(self.run_block(), "")
-        self.mark("OPENCLAW_CONFIG_LOCKED=1\nWORKSPACE_LOCK=1\n")
+        self.mark("OPENCLAW_CONFIG_LOCKED=1\nOPENCLAW_WORKSPACE_LOCKED=1\n")
         self.finding("USER.md is owner:mode 1000:644")
 
     def test_an_agent_that_keeps_its_memory(self):
         self.put(os.path.join(self.ws, "MEMORY.md"), 0o644, uid=1000)
-        self.mark("OPENCLAW_CONFIG_LOCKED=1\nWORKSPACE_LOCK=1\n")
+        self.mark("OPENCLAW_CONFIG_LOCKED=1\nOPENCLAW_WORKSPACE_LOCKED=1\n")
         self.finding("MEMORY.md")
-        self.mark("OPENCLAW_CONFIG_LOCKED=1\nWORKSPACE_LOCK=keep-memory\n")
+        self.mark("OPENCLAW_CONFIG_LOCKED=1\nOPENCLAW_WORKSPACE_LOCKED=keep-memory\n")
         self.assertEqual(self.run_block(), "")
 
     def test_a_failed_probe_is_not_silence(self):
