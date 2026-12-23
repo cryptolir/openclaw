@@ -111,6 +111,16 @@ agree a canonical `userId` with the Havaya per-user-file plan** (§3) before the
 Full write-up: `openclaw-dashboard/AGENTGLOB_SYSTEM_V1_ARCHITECTURE.md` → "Identity & user
 management".
 
+### 2.3a Core Package and own keys
+
+Owner decision, 2026-12-23. Long form: dashboard `AGENTGLOB_SYSTEM_V1_ARCHITECTURE.md`, "Core Package and own keys".
+
+- **Core Package:** every deployed Agent, on OpenClaw, Hermes or a later runtime, gets the same shared set of AI provider
+  keys from its server's `/opt/openclaw/.env`, so it can start being used. Shared on purpose; the accounts are watched.
+- **Own key:** a customer can replace any of them, per Agent today. For a whole Org it is planned, not built.
+- An own key wins and must survive a redeploy. Known bugs break this today; the fix is planned in dashboard
+  `docs/plans/active/agent-ai-keys.md`. The keys in the set: dashboard `docs/TERMINOLOGY.md`, "Core Package".
+
 ### 2.4 V1 contracts & acceptance
 
 - **Deploy contract:** dashboard writes deterministic runtime env; redeploy preserves
