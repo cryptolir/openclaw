@@ -364,7 +364,7 @@ for cname in $(docker ps --format '{{.Names}}' | grep -- '-openclaw-gateway-1' 2
   fi
 done
 # >>> config-lock (dashboard plan docs/plans/active/config-lock.md, K18)
-# The mark is the root-only docker.env line CONFIG_LOCK=1, plus WORKSPACE_LOCK=1 (or =keep-memory, for an
+# The mark is the root-only docker.env line OPENCLAW_CONFIG_LOCKED=1, plus OPENCLAW_WORKSPACE_LOCKED=1 (or =keep-memory, for an
 # Agent that owns its MEMORY.md) when its instruction files are locked too. The probe runs as the Agent's
 # own user and only looks: it must never try a write, which would change a file on a broken lock.
 # The folder itself is writable on purpose; what protects a file is root as its owner, no write for
@@ -396,8 +396,8 @@ CONFIG_LOCK_PROBE='
 for cname in $(docker ps --format '{{.Names}}' | grep -- '-openclaw-gateway-1' 2>/dev/null); do
   agent="${cname%-openclaw-gateway-1}"
   lenv="${CONFIG_LOCK_AGENTS:-/root/.openclaw/agents}/${agent}/docker.env"
-  grep -qx 'CONFIG_LOCK=1' "$lenv" 2>/dev/null || continue
-  lws=$(sed -n 's/^WORKSPACE_LOCK=//p' "$lenv" | tail -1)
+  grep -qx 'OPENCLAW_CONFIG_LOCKED=1' "$lenv" 2>/dev/null || continue
+  lws=$(sed -n 's/^OPENCLAW_WORKSPACE_LOCKED=//p' "$lenv" | tail -1)
   lout=$(docker exec -u 1000 "$cname" sh -c "$CONFIG_LOCK_PROBE" probe "$lws" 2>/dev/null)
   case "$lout" in
     PROBED) ;;  # healthy
