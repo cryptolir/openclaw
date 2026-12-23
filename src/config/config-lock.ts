@@ -45,3 +45,14 @@ export function isConfigLocked(
 export function isConfigLockEnforced(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.OPENCLAW_CONFIG_LOCK === "1";
 }
+
+/** Under the lock, code the Agent could have written is not loaded: root must own every path, and only root may write it. */
+export function allowedByConfigLock(paths: string[]): boolean {
+  return (
+    !isConfigLockEnforced() ||
+    paths.every((p) => {
+      const stat = fs.statSync(p, { throwIfNoEntry: false });
+      return stat?.uid === 0 && (stat.mode & 0o022) === 0;
+    })
+  );
+}
