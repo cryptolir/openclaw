@@ -116,7 +116,9 @@ function checkPathStatAndPermissions(params: {
       };
     }
     const modeBits = stat.mode & 0o777;
-    if ((modeBits & 0o002) !== 0) {
+    // Under the Config lock the gateway's group may not write a plugin either.
+    const writable = params.origin !== "bundled" && isConfigLockEnforced() ? 0o022 : 0o002;
+    if ((modeBits & writable) !== 0) {
       return {
         reason: "path_world_writable",
         sourcePath: params.source,
@@ -174,7 +176,8 @@ function formatCandidateBlockMessage(issue: CandidateBlockIssue): string {
     return `blocked plugin candidate: cannot stat path (${issue.targetPath})`;
   }
   if (issue.reason === "path_world_writable") {
-    return `blocked plugin candidate: world-writable path (${issue.targetPath}, mode=${formatPosixMode(issue.modeBits ?? 0)})`;
+    const who = ((issue.modeBits ?? 0) & 0o002) !== 0 ? "world" : "group";
+    return `blocked plugin candidate: ${who}-writable path (${issue.targetPath}, mode=${formatPosixMode(issue.modeBits ?? 0)})`;
   }
   return `blocked plugin candidate: suspicious ownership (${issue.targetPath}, uid=${issue.foundUid}, expected ${issue.expectedUid === 0 ? "root" : `uid=${issue.expectedUid} or root`})`;
 }

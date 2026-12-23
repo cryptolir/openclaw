@@ -280,6 +280,13 @@ describe("discoverOpenClawPlugins", () => {
         process.env.OPENCLAW_CONFIG_LOCK = "1";
         if (root) {
           expect((await discover()).candidates).toHaveLength(3);
+          files.forEach((file) => fs.chmodSync(file, 0o664));
+          const group = await discover();
+          expect(group.candidates).toHaveLength(0);
+          expect(
+            group.diagnostics.filter((d) => d.message.includes("group-writable")),
+          ).toHaveLength(3);
+          files.forEach((file) => fs.chmodSync(file, 0o644));
           files.forEach((file) => fs.chownSync(file, 1000, 1000));
         }
         const locked = await discover();
