@@ -11,8 +11,9 @@
  * those shapes, or carries an app user id, is treated as end-user text.
  */
 
-/** Session key markers used for end-user chat (first segment after `agent:<id>:`). */
-const END_USER_SESSION_MARKERS: ReadonlySet<string> = new Set(["app", "anon", "member"]);
+import { isEndUserChatSessionKey } from "../sessions/end-user-session-key.js";
+
+export { isEndUserChatSessionKey };
 
 /**
  * The one command a relay may still send on an end-user session: a bare model
@@ -20,16 +21,6 @@ const END_USER_SESSION_MARKERS: ReadonlySet<string> = new Set(["app", "anon", "m
  * before the user's text. Nothing is stripped first, so a prefix does not match.
  */
 const RELAY_MODEL_SWITCH = /^\/model [A-Za-z0-9][A-Za-z0-9._:/@-]*$/;
-
-/** True when the key names an end-user chat session (bare or `agent:<id>:`-prefixed). */
-export function isEndUserChatSessionKey(sessionKey?: string | null): boolean {
-  if (typeof sessionKey !== "string") {
-    return false;
-  }
-  const seg = sessionKey.trim().toLowerCase().split(":");
-  const marker = seg[0] === "agent" ? seg[2] : seg[0];
-  return typeof marker === "string" && END_USER_SESSION_MARKERS.has(marker);
-}
 
 export function isRelayModelSwitch(message: string): boolean {
   return RELAY_MODEL_SWITCH.test(message);
