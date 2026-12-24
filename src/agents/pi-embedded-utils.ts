@@ -1,5 +1,6 @@
 import type { AgentMessage } from "@mariozechner/pi-agent-core";
 import type { AssistantMessage } from "@mariozechner/pi-ai";
+import { HEARTBEAT_TOKEN, SILENT_REPLY_TOKEN } from "../auto-reply/tokens.js";
 import { extractTextFromChatContent } from "../shared/chat-content.js";
 import { stripReasoningTagsFromText } from "../shared/text/reasoning-tags.js";
 import { sanitizeUserFacingText } from "./pi-embedded-helpers.js";
@@ -214,18 +215,40 @@ function sanitizeAssistantTextBlock(text: string): string {
 }
 
 /**
+ * Starts that only work at the beginning of a line: a media line, a `[[...]]`
+ * reply tag, and the reply tokens the gateway looks for at the start of text.
+ */
+const LINE_START_TOKEN_RE = new RegExp(
+  `^(?:MEDIA:|\\[\\[|(?:${SILENT_REPLY_TOKEN}|${HEARTBEAT_TOKEN})(?=$|\\W))`,
+);
+const SENTENCE_END_RE = /[.!?:]$/;
+
+/**
+ * What goes between two pieces of text that only thinking separated, when
+ * neither piece (nor a skipped blank block) carries whitespace at the join.
+ * A sentence end, or a next piece that must start its line, gets a line
+ * break; anything else is one run of text cut mid-sentence or mid-word.
+ */
+function resolveBareThinkingJoin(previous: string, next: string): string {
+  return SENTENCE_END_RE.test(previous) || LINE_START_TOKEN_RE.test(next) ? "\n" : "";
+}
+
+/**
  * Joins the text blocks of an assistant message.
  *
  * A thinking block can cut one answer into two text blocks ("Hi, this" +
  * " is ..."). When only thinking sits between two text blocks they are one
- * run of text: join them with nothing but their own edge whitespace. Blocks
- * next to each other, or split by anything else (a tool call), join with a
- * newline.
+ * run of text: join them with their own edge whitespace, plus that of any
+ * whitespace-only block skipped in between. With no whitespace at all, see
+ * `resolveBareThinkingJoin`. Blocks next to each other, or split by anything
+ * else (a tool call), join with a newline.
  */
 function joinAssistantTextBlocks(content: readonly unknown[]): string {
   let out = "";
   let gap: "none" | "thinking" | "other" = "none";
   let prevTrailing = "";
+  // Whitespace-only text blocks seen since the last piece of text.
+  let skippedWhitespace = "";
   for (const block of content) {
     if (!block || typeof block !== "object") {
       continue;
@@ -235,16 +258,21 @@ function joinAssistantTextBlocks(content: readonly unknown[]): string {
       const raw = typeof record.text === "string" ? record.text : "";
       const clean = sanitizeAssistantTextBlock(raw);
       if (!clean) {
+        if (raw && !raw.trim()) {
+          skippedWhitespace += raw;
+        }
         continue;
       }
       if (!out) {
         out = clean;
       } else if (gap === "thinking") {
-        out += prevTrailing + (/^\s*/.exec(raw)?.[0] ?? "") + clean;
+        const whitespace = prevTrailing + skippedWhitespace + (/^\s*/.exec(raw)?.[0] ?? "");
+        out += (whitespace || resolveBareThinkingJoin(out, clean)) + clean;
       } else {
         out += `\n${clean}`;
       }
       prevTrailing = /\s*$/.exec(raw)?.[0] ?? "";
+      skippedWhitespace = "";
       gap = "none";
     } else if (record.type === "thinking" || record.type === "redacted_thinking") {
       if (gap === "none") {

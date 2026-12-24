@@ -89,4 +89,60 @@ describe("extractAssistantText joins", () => {
     const msg = makeAssistantMessage([text("Line one"), text("Line two")]);
     expect(extractAssistantText(msg)).toBe("Line one\nLine two");
   });
+  it("puts a media line on its own line after a sentence", () => {
+    const msg = makeAssistantMessage([text("Done."), thinking("x"), text("MEDIA:./x.png")]);
+    expect(extractAssistantText(msg)).toBe("Done.\nMEDIA:./x.png");
+  });
+
+  it("puts a media line on its own line when the text before has no sentence end", () => {
+    const msg = makeAssistantMessage([text("Here it is"), thinking("x"), text("MEDIA:./x.png")]);
+    expect(extractAssistantText(msg)).toBe("Here it is\nMEDIA:./x.png");
+  });
+
+  it("puts a reply tag or a reply token on its own line", () => {
+    const tag = makeAssistantMessage([
+      text("Voice note"),
+      thinking("x"),
+      text("[[audio_as_voice]]"),
+    ]);
+    expect(extractAssistantText(tag)).toBe("Voice note\n[[audio_as_voice]]");
+    const silent = makeAssistantMessage([text("Nothing to add"), thinking("x"), text("NO_REPLY")]);
+    expect(extractAssistantText(silent)).toBe("Nothing to add\nNO_REPLY");
+    const heartbeat = makeAssistantMessage([text("All good"), thinking("x"), text("HEARTBEAT_OK")]);
+    expect(extractAssistantText(heartbeat)).toBe("All good\nHEARTBEAT_OK");
+  });
+
+  it("does not glue two sentences split by a thinking block", () => {
+    const msg = makeAssistantMessage([
+      text("Let me check."),
+      thinking("x"),
+      text("The answer is 4."),
+    ]);
+    expect(extractAssistantText(msg)).toBe("Let me check.\nThe answer is 4.");
+  });
+
+  it("keeps a paragraph break carried by a whitespace-only block", () => {
+    const msg = makeAssistantMessage([
+      text("Para one."),
+      thinking("a"),
+      text("\n\n"),
+      thinking("b"),
+      text("Para two."),
+    ]);
+    expect(extractAssistantText(msg)).toBe("Para one.\n\nPara two.");
+  });
+
+  it("keeps a space carried by a whitespace-only block", () => {
+    const msg = makeAssistantMessage([text("Hi"), thinking("x"), text(" "), text("there")]);
+    expect(extractAssistantText(msg)).toBe("Hi there");
+  });
+
+  it("joins a sentence cut mid-way with nothing but its own space", () => {
+    const msg = makeAssistantMessage([
+      text("Hi, this "),
+      thinking("x"),
+      text("is AgentGlob support"),
+    ]);
+    expect(extractAssistantText(msg)).toBe("Hi, this is AgentGlob support");
+  });
 });
