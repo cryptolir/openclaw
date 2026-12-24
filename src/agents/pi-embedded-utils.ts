@@ -207,16 +207,65 @@ export function stripThinkingTagsFromText(text: string): string {
   return stripReasoningTagsFromText(text, { mode: "strict", trim: "both" });
 }
 
+function sanitizeAssistantTextBlock(text: string): string {
+  return stripThinkingTagsFromText(
+    stripDowngradedToolCallText(stripMinimaxToolCallXml(text)),
+  ).trim();
+}
+
+/**
+ * Joins the text blocks of an assistant message.
+ *
+ * A thinking block can cut one answer into two text blocks ("Hi, this" +
+ * " is ..."). When only thinking sits between two text blocks they are one
+ * run of text: join them with nothing but their own edge whitespace. Blocks
+ * next to each other, or split by anything else (a tool call), join with a
+ * newline.
+ */
+function joinAssistantTextBlocks(content: readonly unknown[]): string {
+  let out = "";
+  let gap: "none" | "thinking" | "other" = "none";
+  let prevTrailing = "";
+  for (const block of content) {
+    if (!block || typeof block !== "object") {
+      continue;
+    }
+    const record = block as Record<string, unknown>;
+    if (record.type === "text") {
+      const raw = typeof record.text === "string" ? record.text : "";
+      const clean = sanitizeAssistantTextBlock(raw);
+      if (!clean) {
+        continue;
+      }
+      if (!out) {
+        out = clean;
+      } else if (gap === "thinking") {
+        out += prevTrailing + (/^\s*/.exec(raw)?.[0] ?? "") + clean;
+      } else {
+        out += `\n${clean}`;
+      }
+      prevTrailing = /\s*$/.exec(raw)?.[0] ?? "";
+      gap = "none";
+    } else if (record.type === "thinking" || record.type === "redacted_thinking") {
+      if (gap === "none") {
+        gap = "thinking";
+      }
+    } else {
+      gap = "other";
+    }
+  }
+  return out.trim();
+}
+
 export function extractAssistantText(msg: AssistantMessage): string {
-  const extracted =
-    extractTextFromChatContent(msg.content, {
-      sanitizeText: (text) =>
-        stripThinkingTagsFromText(
-          stripDowngradedToolCallText(stripMinimaxToolCallXml(text)),
-        ).trim(),
-      joinWith: "\n",
-      normalizeText: (text) => text.trim(),
-    }) ?? "";
+  const content: unknown = msg.content;
+  const extracted = Array.isArray(content)
+    ? joinAssistantTextBlocks(content)
+    : (extractTextFromChatContent(content, {
+        sanitizeText: sanitizeAssistantTextBlock,
+        joinWith: "\n",
+        normalizeText: (text) => text.trim(),
+      }) ?? "");
   // Only apply keyword-based error rewrites when the assistant message is actually an error.
   // Otherwise normal prose that *mentions* errors (e.g. "context overflow") can get clobbered.
   const errorContext = msg.stopReason === "error" || Boolean(msg.errorMessage?.trim());
