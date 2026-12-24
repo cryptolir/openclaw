@@ -21,10 +21,7 @@ import {
   DEFAULT_AGENT_ID,
   resolveAgentIdFromSessionKey,
 } from "../../routing/session-key.js";
-import {
-  endUserSessionKeyRest,
-  isEndUserChatSessionKey,
-} from "../../sessions/end-user-session-key.js";
+import { isEndUserChatSessionKey } from "../../sessions/end-user-session-key.js";
 import { applyModelOverrideToSessionEntry } from "../../sessions/model-overrides.js";
 import { resolveAgentDir } from "../agent-scope.js";
 import { formatUserTime, resolveUserTimeFormat, resolveUserTimezone } from "../date-time.js";
@@ -176,13 +173,6 @@ async function resolveModelOverride(params: {
   };
 }
 
-/** The caller's own key, as sent or without its `agent:<id>:` prefix. */
-function isOwnEndUserSessionKey(params: { callerKey: string; requestedKey: string }): boolean {
-  const requested = params.requestedKey.trim().toLowerCase();
-  const caller = params.callerKey.trim().toLowerCase();
-  return requested === caller || requested === endUserSessionKeyRest(caller);
-}
-
 export function createSessionStatusTool(opts?: {
   agentSessionKey?: string;
   config?: OpenClawConfig;
@@ -201,18 +191,12 @@ export function createSessionStatusTool(opts?: {
 
       const requestedKeyParam = readStringParam(params, "sessionKey");
       // An end-user chat session reads only its own status and sets no model.
+      // A `sessionKey` it passes (often "main", by habit) is ignored: the
+      // answer is always for the caller's own session.
       const callerKey = opts?.agentSessionKey;
       const endUserCaller = isEndUserChatSessionKey(callerKey);
-      if (endUserCaller && callerKey) {
-        if (
-          requestedKeyParam !== undefined &&
-          !isOwnEndUserSessionKey({ callerKey, requestedKey: requestedKeyParam })
-        ) {
-          throw new Error("This session can only read its own status.");
-        }
-        if (readStringParam(params, "model") !== undefined) {
-          throw new Error("The model cannot be changed from this session.");
-        }
+      if (endUserCaller && readStringParam(params, "model") !== undefined) {
+        throw new Error("The model cannot be changed from this session.");
       }
       let requestedKeyRaw = endUserCaller ? callerKey : (requestedKeyParam ?? callerKey);
       if (!requestedKeyRaw?.trim()) {

@@ -240,9 +240,11 @@ describe("session_status tool", () => {
         "s-visitor2",
         "no-such-session",
       ]) {
-        await expect(tool.execute("call-other", { sessionKey: other }), other).rejects.toThrow(
-          "This session can only read its own status.",
-        );
+        // Another session's key is ignored: the answer is for the caller's own session.
+        const result = await tool.execute("call-other", { sessionKey: other });
+        expect((result.details as { sessionKey?: string }).sessionKey, other).toBe(caller);
+        expect(JSON.stringify(result), other).not.toContain("s-visitor2");
+        expect(JSON.stringify(result), other).not.toContain("s-main");
       }
     }
   });
