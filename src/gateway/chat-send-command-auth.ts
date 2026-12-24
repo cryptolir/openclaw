@@ -5,7 +5,8 @@
  *  - an operator (Control UI, CLI, an operator dashboard chat): the text is the
  *    operator's own, so slash commands and inline directives are honoured;
  *  - a relay that forwards end-user text (public web chat, per-user app chat,
- *    member threads): the text is not the operator's, so it gets no commands.
+ *    member threads, Grid messages written by another Agent): the text is not
+ *    the operator's, so it gets no commands.
  *
  * The relay marks its sessions by key shape. Anything that looks like one of
  * those shapes, or carries an app user id, is treated as end-user text.
@@ -17,13 +18,19 @@ export { isEndUserChatSessionKey };
 
 /**
  * The one command a relay may still send on an end-user session: a bare model
- * switch that is the whole message. The relay sends it on the user's behalf
- * before the user's text. Nothing is stripped first, so a prefix does not match.
+ * switch that is the whole message, `/model <model id>`. The relay sends it on
+ * the user's behalf before the user's text. Nothing is stripped first, so a
+ * prefix does not match. A model id is letters, digits and `. _ - / :`; an
+ * `@profile` suffix is not accepted.
  */
-const RELAY_MODEL_SWITCH = /^\/model [A-Za-z0-9][A-Za-z0-9._:/@-]*$/;
+const RELAY_MODEL_SWITCH = /^\/model ([A-Za-z0-9][A-Za-z0-9._:/-]*)$/;
+
+/** `/model status` and `/model list` report the model list and login state; they are not a switch. */
+const MODEL_REPORT_WORDS: ReadonlySet<string> = new Set(["status", "list"]);
 
 export function isRelayModelSwitch(message: string): boolean {
-  return RELAY_MODEL_SWITCH.test(message);
+  const modelId = RELAY_MODEL_SWITCH.exec(message)?.[1];
+  return modelId !== undefined && !MODEL_REPORT_WORDS.has(modelId.toLowerCase());
 }
 
 export type ChatSendCommandAuth = {

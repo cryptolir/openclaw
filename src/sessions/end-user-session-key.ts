@@ -1,11 +1,17 @@
 /**
  * Session keys of end-user chat: sessions whose text comes from a relay that
  * forwards other people's messages (public web chat, per-user app chat, member
- * threads), not from the operator.
+ * threads, messages another Agent wrote on a Grid), not from the operator.
  */
 
-/** Markers at the first segment of the key, after an optional `agent:<id>:`. */
-const END_USER_SESSION_MARKERS: ReadonlySet<string> = new Set(["app", "anon", "member"]);
+/**
+ * Markers of an end-user chat key. The relay puts one at the first segment
+ * (after an optional `agent:<id>:`); a key that carries one as any whole
+ * segment is treated the same, so a prefix in front does not change the
+ * answer. `grid` is the exact segment: `grid-operator` (the operator's own
+ * console) does not match.
+ */
+const END_USER_SESSION_MARKERS: ReadonlySet<string> = new Set(["app", "anon", "member", "grid"]);
 
 /** The key without its `agent:<id>:` prefix, lowercased. */
 export function endUserSessionKeyRest(sessionKey: string): string {
@@ -18,6 +24,7 @@ export function isEndUserChatSessionKey(sessionKey?: string | null): boolean {
   if (typeof sessionKey !== "string") {
     return false;
   }
-  const marker = endUserSessionKeyRest(sessionKey).split(":")[0];
-  return END_USER_SESSION_MARKERS.has(marker ?? "");
+  return endUserSessionKeyRest(sessionKey)
+    .split(":")
+    .some((segment) => END_USER_SESSION_MARKERS.has(segment.trim()));
 }
