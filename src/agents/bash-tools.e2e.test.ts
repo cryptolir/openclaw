@@ -1,6 +1,10 @@
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { peekSystemEvents, resetSystemEventsForTest } from "../infra/system-events.js";
+import {
+  peekSystemEventEntries,
+  peekSystemEvents,
+  resetSystemEventsForTest,
+} from "../infra/system-events.js";
 import { getFinishedSession, resetProcessRegistryForTests } from "./bash-process-registry.js";
 import { createExecTool, createProcessTool, execTool, processTool } from "./bash-tools.js";
 import { buildDockerExecArgs } from "./bash-tools.shared.js";
@@ -369,6 +373,12 @@ describe("exec notifyOnExit", () => {
 
     expect(finished).toBeTruthy();
     expect(hasEvent).toBe(true);
+    // The event quotes command output, so it is not queued as trusted text.
+    const exitEvent = peekSystemEventEntries("agent:main:main").find((event) =>
+      event.text.includes(prefix),
+    );
+    expect(exitEvent?.text).toContain("notify");
+    expect(exitEvent?.trusted).toBe(false);
   });
 
   it("skips no-op completion events when command succeeds without output", async () => {

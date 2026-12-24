@@ -297,7 +297,8 @@ function maybeNotifyOnExit(session: ProcessSession, status: "completed" | "faile
   const summary = output
     ? `Exec ${status} (${session.id.slice(0, 8)}, ${exitLabel}) :: ${output}`
     : `Exec ${status} (${session.id.slice(0, 8)}, ${exitLabel})`;
-  enqueueSystemEvent(summary, { sessionKey });
+  // The summary quotes command output, which the gateway did not write.
+  enqueueSystemEvent(summary, { sessionKey, ...(output ? { trusted: false } : {}) });
   requestHeartbeatNow({ reason: `exec:${session.id}:exit` });
 }
 
@@ -317,13 +318,17 @@ export function resolveApprovalRunningNoticeMs(value?: number) {
 
 export function emitExecSystemEvent(
   text: string,
-  opts: { sessionKey?: string; contextKey?: string },
+  opts: { sessionKey?: string; contextKey?: string; trusted?: boolean },
 ) {
   const sessionKey = opts.sessionKey?.trim();
   if (!sessionKey) {
     return;
   }
-  enqueueSystemEvent(text, { sessionKey, contextKey: opts.contextKey });
+  enqueueSystemEvent(text, {
+    sessionKey,
+    contextKey: opts.contextKey,
+    ...(opts.trusted === false ? { trusted: false } : {}),
+  });
   requestHeartbeatNow({ reason: "exec-event" });
 }
 
