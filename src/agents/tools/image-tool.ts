@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import { type Api, type Context, complete, type Model } from "@mariozechner/pi-ai";
 import { Type } from "@sinclair/typebox";
@@ -362,12 +363,15 @@ export function createImageTool(options?: {
     : "Analyze one or more images with the configured image model (agents.defaults.imageModel). Use image for a single path/URL, or images for multiple (up to 20). Provide a prompt describing what to analyze.";
 
   const localRoots = (() => {
-    const roots = getDefaultLocalRoots();
+    // This tool only reads an image for the model to look at; it sends nothing
+    // to a chat. So it may also read the system temp folder, where screenshot
+    // and frame tools save their files. Reply media keeps the narrower roots.
+    const roots = [...getDefaultLocalRoots(), os.tmpdir()];
     const workspaceDir = normalizeWorkspaceDir(options?.workspaceDir);
-    if (!workspaceDir) {
-      return roots;
+    if (workspaceDir) {
+      roots.push(workspaceDir);
     }
-    return Array.from(new Set([...roots, workspaceDir]));
+    return Array.from(new Set(roots));
   })();
 
   return {

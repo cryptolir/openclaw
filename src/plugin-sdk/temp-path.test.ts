@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { resolvePreferredOpenClawTmpDir } from "../infra/tmp-openclaw-dir.js";
 import { buildRandomTempFilePath, withTempDownloadPath } from "./temp-path.js";
 
 describe("buildRandomTempFilePath", () => {
@@ -23,7 +23,7 @@ describe("buildRandomTempFilePath", () => {
       now: 123,
       uuid: "abc",
     });
-    const tmpRoot = path.resolve(os.tmpdir());
+    const tmpRoot = path.resolve(resolvePreferredOpenClawTmpDir());
     const resolved = path.resolve(result);
     const rel = path.relative(tmpRoot, resolved);
     expect(rel === ".." || rel.startsWith(`..${path.sep}`)).toBe(false);
@@ -33,7 +33,7 @@ describe("buildRandomTempFilePath", () => {
 });
 
 describe("withTempDownloadPath", () => {
-  it("creates a temp path under tmp dir and cleans up the temp directory", async () => {
+  it("creates a temp path under the OpenClaw temp folder and cleans up the temp directory", async () => {
     let capturedPath = "";
     await withTempDownloadPath(
       {
@@ -45,7 +45,7 @@ describe("withTempDownloadPath", () => {
       },
     );
 
-    expect(capturedPath).toContain(path.join(os.tmpdir(), "line-media-"));
+    expect(capturedPath).toContain(path.join(resolvePreferredOpenClawTmpDir(), "line-media-"));
     await expect(fs.stat(capturedPath)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
@@ -61,7 +61,7 @@ describe("withTempDownloadPath", () => {
       },
     );
 
-    const tmpRoot = path.resolve(os.tmpdir());
+    const tmpRoot = path.resolve(resolvePreferredOpenClawTmpDir());
     const resolved = path.resolve(capturedPath);
     const rel = path.relative(tmpRoot, resolved);
     expect(rel === ".." || rel.startsWith(`..${path.sep}`)).toBe(false);

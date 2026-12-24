@@ -4,6 +4,7 @@ import { createReplyReferencePlanner } from "../../auto-reply/reply/reply-refere
 import { isSilentReplyText, SILENT_REPLY_TOKEN } from "../../auto-reply/tokens.js";
 import type { ReplyPayload } from "../../auto-reply/types.js";
 import type { MarkdownTableMode } from "../../config/types.base.js";
+import { sendMediaWithTextFallback } from "../../media/media-text-fallback.js";
 import type { RuntimeEnv } from "../../runtime.js";
 import { markdownToSlackMrkdwnChunks } from "../format.js";
 import { sendMessageSlack } from "../send.js";
@@ -36,17 +37,33 @@ export async function deliverReplies(params: {
         accountId: params.accountId,
       });
     } else {
-      let first = true;
-      for (const mediaUrl of mediaList) {
-        const caption = first ? text : "";
-        first = false;
-        await sendMessageSlack(params.target, caption, {
-          token: params.token,
-          mediaUrl,
-          threadTs,
-          accountId: params.accountId,
-        });
-      }
+      const silentText = isSilentReplyText(text.trim(), SILENT_REPLY_TOKEN);
+      await sendMediaWithTextFallback({
+        mediaUrls: mediaList,
+        text,
+        sendMedia: async (caption, mediaUrl) => {
+          await sendMessageSlack(params.target, caption, {
+            token: params.token,
+            mediaUrl,
+            threadTs,
+            accountId: params.accountId,
+          });
+        },
+        // A file that may not be sent does not lose the text of the reply.
+        sendText: async (fallbackText) => {
+          if (silentText) {
+            return;
+          }
+          await sendMessageSlack(params.target, fallbackText.trim(), {
+            token: params.token,
+            threadTs,
+            accountId: params.accountId,
+          });
+        },
+        onMediaRefused: (_mediaUrl, err) => {
+          params.runtime.error?.(`slack reply media skipped: ${String(err)}`);
+        },
+      });
     }
     params.runtime.log?.(`delivered reply to ${params.target}`);
   }

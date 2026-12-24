@@ -84,4 +84,35 @@ describe("deliverDiscordReply", () => {
     expect(sendVoiceMessageDiscordMock).toHaveBeenCalledTimes(1);
     expect(sendMessageDiscordMock).not.toHaveBeenCalled();
   });
+  it("sends the text without the file when a local file may not be sent", async () => {
+    const refusal = Object.assign(new Error("Local media path is not under an allowed directory"), {
+      name: "LocalMediaAccessError",
+      code: "path-not-allowed",
+    });
+    sendMessageDiscordMock.mockImplementation(
+      async (_target: string, _text: string, opts?: { mediaUrl?: string }) => {
+        if (opts?.mediaUrl) {
+          throw refusal;
+        }
+        return { messageId: "msg-1", channelId: "channel-1" };
+      },
+    );
+    const error = vi.fn();
+
+    await deliverDiscordReply({
+      replies: [{ text: "Here is the chart.", mediaUrl: "/tmp/x.png" }],
+      target: "channel:123",
+      token: "token",
+      runtime: { error } as unknown as RuntimeEnv,
+      textLimit: 2000,
+    });
+
+    expect(sendMessageDiscordMock).toHaveBeenCalledTimes(2);
+    expect(sendMessageDiscordMock).toHaveBeenLastCalledWith(
+      "channel:123",
+      "Here is the chart.",
+      expect.not.objectContaining({ mediaUrl: expect.anything() }),
+    );
+    expect(error).toHaveBeenCalledTimes(1);
+  });
 });

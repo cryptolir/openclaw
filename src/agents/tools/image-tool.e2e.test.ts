@@ -333,6 +333,26 @@ describe("image tool implicit imageModel config", () => {
     });
   });
 
+  it("reads an image saved in the plain system temp folder", async () => {
+    const fetch = stubMinimaxOkFetch();
+    const agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-image-"));
+    const shotDir = await fs.mkdtemp(path.join(os.tmpdir(), "plain-tmp-shot-"));
+    try {
+      const imagePath = path.join(shotDir, "screen.png");
+      await fs.writeFile(imagePath, Buffer.from(ONE_PIXEL_PNG_B64, "base64"));
+      const tool = requireImageTool(
+        createImageTool({ config: createMinimaxImageConfig(), agentDir }),
+      );
+
+      await expectImageToolExecOk(tool, imagePath);
+
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      await fs.rm(agentDir, { recursive: true, force: true });
+      await fs.rm(shotDir, { recursive: true, force: true });
+    }
+  });
+
   it("allows workspace images via createOpenClawCodingTools default workspace root", async () => {
     await withTempWorkspacePng(async ({ imagePath }) => {
       const fetch = stubMinimaxOkFetch();

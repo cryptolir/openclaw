@@ -330,6 +330,42 @@ describe("Discord voice message input hardening", () => {
 });
 
 describe("local media root guard", () => {
+  it("refuses a log file directly under the OpenClaw temp folder", async () => {
+    const tmpRoot = resolvePreferredOpenClawTmpDir();
+    await fs.mkdir(tmpRoot, { recursive: true, mode: 0o700 });
+    const stamp = `${process.pid}-${Date.now()}`;
+    const logFile = path.join(tmpRoot, `openclaw-media-test-${stamp}.log`);
+    const rotatedLogFile = `${logFile}.1`;
+    const pngFile = path.join(tmpRoot, `openclaw-media-test-${stamp}.png`);
+    const subDir = await fs.mkdtemp(path.join(tmpRoot, "media-test-"));
+    const nestedLog = path.join(subDir, "notes.log");
+    await fs.writeFile(logFile, "gateway log line\n");
+    await fs.writeFile(rotatedLogFile, "gateway log line\n");
+    await fs.writeFile(pngFile, tinyPngBuffer);
+    await fs.writeFile(nestedLog, "a file a tool made\n");
+    try {
+      // With the default roots and with explicit roots that include the folder.
+      await expect(loadWebMedia(logFile, 1024 * 1024)).rejects.toMatchObject({
+        code: "path-not-allowed",
+      });
+      await expect(
+        loadWebMedia(logFile, 1024 * 1024, { localRoots: [tmpRoot] }),
+      ).rejects.toMatchObject({ code: "path-not-allowed" });
+      await expect(loadWebMedia(rotatedLogFile, 1024 * 1024)).rejects.toMatchObject({
+        code: "path-not-allowed",
+      });
+      // Other files in the folder, and files in its subfolders, are still sent.
+      await expect(loadWebMedia(pngFile, 1024 * 1024)).resolves.toMatchObject({ kind: "image" });
+      const nested = await loadWebMedia(nestedLog, 1024 * 1024);
+      expect(nested.buffer.toString()).toBe("a file a tool made\n");
+    } finally {
+      await fs.rm(logFile, { force: true });
+      await fs.rm(rotatedLogFile, { force: true });
+      await fs.rm(pngFile, { force: true });
+      await fs.rm(subDir, { recursive: true, force: true });
+    }
+  });
+
   it("rejects local paths outside allowed roots", async () => {
     // Explicit roots that don't contain the temp file.
     await expect(

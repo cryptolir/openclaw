@@ -3,6 +3,10 @@ import type { ChunkMode } from "../../auto-reply/chunk.js";
 import type { ReplyPayload } from "../../auto-reply/types.js";
 import type { MarkdownTableMode } from "../../config/types.base.js";
 import { convertMarkdownTables } from "../../markdown/tables.js";
+import {
+  isLocalMediaAccessError,
+  sendMediaWithTextFallback,
+} from "../../media/media-text-fallback.js";
 import type { RuntimeEnv } from "../../runtime.js";
 import { chunkDiscordTextWithMode } from "../chunk.js";
 import { sendMessageDiscord, sendVoiceMessageDiscord } from "../send.js";
@@ -31,15 +35,15 @@ export async function deliverDiscordReply(params: {
     }
     const replyTo = params.replyToId?.trim() || undefined;
 
-    if (mediaList.length === 0) {
+    const sendTextChunks = async (value: string) => {
       const mode = params.chunkMode ?? "length";
-      const chunks = chunkDiscordTextWithMode(text, {
+      const chunks = chunkDiscordTextWithMode(value, {
         maxChars: chunkLimit,
         maxLines: params.maxLinesPerMessage,
         chunkMode: mode,
       });
-      if (!chunks.length && text) {
-        chunks.push(text);
+      if (!chunks.length && value) {
+        chunks.push(value);
       }
       for (const chunk of chunks) {
         const trimmed = chunk.trim();
@@ -53,6 +57,22 @@ export async function deliverDiscordReply(params: {
           replyTo,
         });
       }
+    };
+    const onMediaRefused = (_mediaUrl: string, err: unknown) => {
+      params.runtime.error?.(`discord reply media skipped: ${String(err)}`);
+    };
+    const sendAttachment = async (caption: string, mediaUrl: string) => {
+      await sendMessageDiscord(params.target, caption, {
+        token: params.token,
+        rest: params.rest,
+        mediaUrl,
+        accountId: params.accountId,
+        replyTo,
+      });
+    };
+
+    if (mediaList.length === 0) {
+      await sendTextChunks(text);
       continue;
     }
 
@@ -63,12 +83,22 @@ export async function deliverDiscordReply(params: {
 
     // Voice message path: audioAsVoice flag routes through sendVoiceMessageDiscord
     if (payload.audioAsVoice) {
-      await sendVoiceMessageDiscord(params.target, firstMedia, {
-        token: params.token,
-        rest: params.rest,
-        accountId: params.accountId,
-        replyTo,
-      });
+      // A voice file that may not be sent does not lose the text of the reply.
+      let voiceRefusal: unknown;
+      try {
+        await sendVoiceMessageDiscord(params.target, firstMedia, {
+          token: params.token,
+          rest: params.rest,
+          accountId: params.accountId,
+          replyTo,
+        });
+      } catch (err) {
+        if (!isLocalMediaAccessError(err)) {
+          throw err;
+        }
+        voiceRefusal = err;
+        onMediaRefused(firstMedia, err);
+      }
       // Voice messages cannot include text; send remaining text separately if present
       if (text.trim()) {
         await sendMessageDiscord(params.target, text, {
@@ -77,35 +107,30 @@ export async function deliverDiscordReply(params: {
           accountId: params.accountId,
           replyTo,
         });
+      } else if (voiceRefusal !== undefined && mediaList.length === 1) {
+        throw voiceRefusal;
       }
       // Additional media items are sent as regular attachments (voice is single-file only)
-      for (const extra of mediaList.slice(1)) {
-        await sendMessageDiscord(params.target, "", {
-          token: params.token,
-          rest: params.rest,
-          mediaUrl: extra,
-          accountId: params.accountId,
-          replyTo,
+      const extras = mediaList.slice(1);
+      if (extras.length > 0) {
+        await sendMediaWithTextFallback({
+          mediaUrls: extras,
+          text: "",
+          sendMedia: sendAttachment,
+          sendText: async () => {},
+          onMediaRefused,
         });
       }
       continue;
     }
 
-    await sendMessageDiscord(params.target, text, {
-      token: params.token,
-      rest: params.rest,
-      mediaUrl: firstMedia,
-      accountId: params.accountId,
-      replyTo,
+    await sendMediaWithTextFallback({
+      mediaUrls: mediaList,
+      text,
+      sendMedia: sendAttachment,
+      // A file that may not be sent does not lose the text of the reply.
+      sendText: sendTextChunks,
+      onMediaRefused,
     });
-    for (const extra of mediaList.slice(1)) {
-      await sendMessageDiscord(params.target, "", {
-        token: params.token,
-        rest: params.rest,
-        mediaUrl: extra,
-        accountId: params.accountId,
-        replyTo,
-      });
-    }
   }
 }

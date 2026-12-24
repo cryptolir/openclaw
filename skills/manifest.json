@@ -60,7 +60,7 @@
     }
   },
   {
-    "contentHash": "sha256:41a9218692a5158ffb5a415c6bcffeca7f863ce4db4127f6c0137ba958eb848a",
+    "contentHash": "sha256:3bfc1854c4235aade98a4efe8a81ea46da2c50139a1dc4d1cd8aa848dafdcef4",
     "description": "Use when you need to send or manage iMessages via BlueBubbles (recommended iMessage integration). Calls go through the generic message tool with channel=\"bluebubbles\".",
     "emoji": "🫧",
     "name": "bluebubbles",
@@ -96,7 +96,7 @@
     "requires": {}
   },
   {
-    "contentHash": "sha256:06554ae01f77c153db0a1feeb96f39b976289cb40e8843022406f8e59771f3aa",
+    "contentHash": "sha256:1d69d01f90e12ec73d367a9e0062a906d18a63dd3cd0e42107a853bae6471e57",
     "description": "Discord ops via the message tool (channel=discord).",
     "emoji": "🎮",
     "name": "discord",
@@ -225,7 +225,7 @@
     }
   },
   {
-    "contentHash": "sha256:ade525884346fa316c7936db269854db12541801aab0adc5bd07c3647a4710e0",
+    "contentHash": "sha256:530d3497e3da5b40e854475fcae6fbf4dbd946fa49338158267830679deff807",
     "description": "Generate a short music/audio clip from a text prompt via OpenRouter (Google Lyria) and send it as a file.",
     "emoji": "🎵",
     "name": "music-gen",
@@ -369,7 +369,7 @@
     }
   },
   {
-    "contentHash": "sha256:d86b98ff6586e4928bc5aa7ecfaddf25551880b20382e0ce13bbdabf324e82fa",
+    "contentHash": "sha256:8101f5dc74cf21ec0eddbc9919b7cb07eddfdd01481466a8b191e75fdc39e17f",
     "description": "ElevenLabs text-to-speech with mac-style say UX.",
     "emoji": "🗣️",
     "name": "sag",
@@ -477,7 +477,7 @@
     }
   },
   {
-    "contentHash": "sha256:f5cb2b9e7755b990bd4c8b75799a0d915d9c20a02ae592877586ccbdbffdc364",
+    "contentHash": "sha256:802bf65d6f7b67623b946b6dd0bd0b2a319d42571717eec9ca97f8bd3ffe1279",
     "description": "Extract frames or short clips from videos using ffmpeg.",
     "emoji": "🎞️",
     "name": "video-frames",

@@ -20,7 +20,9 @@ import {
 import type { sendMessageDiscord } from "../../discord/send.js";
 import { createInternalHookEvent, triggerInternalHook } from "../../hooks/internal-hooks.js";
 import type { sendMessageIMessage } from "../../imessage/send.js";
+import { createSubsystemLogger } from "../../logging/subsystem.js";
 import { getAgentScopedMediaLocalRoots } from "../../media/local-roots.js";
+import { sendMediaWithTextFallback } from "../../media/media-text-fallback.js";
 import { getGlobalHookRunner } from "../../plugins/hook-runner-global.js";
 import { markdownToSignalTextChunks, type SignalTextStyleRange } from "../../signal/format.js";
 import { sendMessageSignal } from "../../signal/send.js";
@@ -33,6 +35,8 @@ import type { OutboundIdentity } from "./identity.js";
 import type { NormalizedOutboundPayload } from "./payloads.js";
 import { normalizeReplyPayloadsForDelivery } from "./payloads.js";
 import type { OutboundChannel } from "./targets.js";
+
+const log = createSubsystemLogger("outbound");
 
 export type { NormalizedOutboundPayload } from "./payloads.js";
 export { normalizeOutboundPayloads } from "./payloads.js";
@@ -551,22 +555,31 @@ async function deliverOutboundPayloadsCore(
         continue;
       }
 
-      let first = true;
       let lastMessageId: string | undefined;
-      for (const url of payloadSummary.mediaUrls) {
-        throwIfAborted(abortSignal);
-        const caption = first ? payloadSummary.text : "";
-        first = false;
-        if (isSignalChannel) {
-          const delivery = await sendSignalMedia(caption, url);
+      await sendMediaWithTextFallback({
+        mediaUrls: payloadSummary.mediaUrls,
+        text: payloadSummary.text,
+        sendMedia: async (caption, url) => {
+          throwIfAborted(abortSignal);
+          const delivery = isSignalChannel
+            ? await sendSignalMedia(caption, url)
+            : await handler.sendMedia(caption, url, sendOverrides);
           results.push(delivery);
           lastMessageId = delivery.messageId;
-        } else {
-          const delivery = await handler.sendMedia(caption, url, sendOverrides);
-          results.push(delivery);
-          lastMessageId = delivery.messageId;
-        }
-      }
+        },
+        // A file that may not be sent does not lose the text of the reply.
+        sendText: async (text) => {
+          if (isSignalChannel) {
+            await sendSignalTextChunks(text);
+          } else {
+            await sendTextChunks(text, sendOverrides);
+          }
+          lastMessageId = results.at(-1)?.messageId ?? lastMessageId;
+        },
+        onMediaRefused: (_url, err) => {
+          log.warn(`${channel} outbound media skipped: ${String(err)}`);
+        },
+      });
       emitMessageSent({
         success: true,
         content: payloadSummary.text,
