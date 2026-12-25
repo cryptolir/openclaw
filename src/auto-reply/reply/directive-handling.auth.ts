@@ -15,7 +15,7 @@ import type { OpenClawConfig } from "../../config/config.js";
 import { shortenHomePath } from "../../utils.js";
 
 // This text goes out in chat (/model status), so it never carries characters of a credential.
-const maskApiKey = (value: string): string => (value.trim() ? "set" : "missing");
+const credentialState = (value: string): string => (value.trim() ? "set" : "missing");
 
 export type ModelAuthDetailMode = "compact" | "verbose";
 
@@ -60,7 +60,7 @@ export const resolveAuthLabel = async (
 
       if (profile.type === "api_key") {
         return {
-          label: `${profileId} api-key ${maskApiKey(profile.key ?? "")}${more}`,
+          label: `${profileId} api-key ${credentialState(profile.key ?? "")}${more}`,
           source: "",
         };
       }
@@ -74,7 +74,7 @@ export const resolveAuthLabel = async (
               : ` exp ${formatUntil(profile.expires)}`
             : "";
         return {
-          label: `${profileId} token ${maskApiKey(profile.token)}${exp}${more}`,
+          label: `${profileId} token ${credentialState(profile.token)}${exp}${more}`,
           source: "",
         };
       }
@@ -121,7 +121,7 @@ export const resolveAuthLabel = async (
       }
       if (profile.type === "api_key") {
         const suffix = flags.length > 0 ? ` (${flags.join(", ")})` : "";
-        return `${profileId}=${maskApiKey(profile.key ?? "")}${suffix}`;
+        return `${profileId}=${credentialState(profile.key ?? "")}${suffix}`;
       }
       if (profile.type === "token") {
         if (
@@ -132,7 +132,7 @@ export const resolveAuthLabel = async (
           flags.push(profile.expires <= now ? "expired" : `exp ${formatUntil(profile.expires)}`);
         }
         const suffix = flags.length > 0 ? ` (${flags.join(", ")})` : "";
-        return `${profileId}=token:${maskApiKey(profile.token)}${suffix}`;
+        return `${profileId}=token:${credentialState(profile.token)}${suffix}`;
       }
       const display = resolveAuthProfileDisplayLabel({
         cfg,
@@ -167,13 +167,13 @@ export const resolveAuthLabel = async (
     const isOAuthEnv =
       envKey.source.includes("ANTHROPIC_OAUTH_TOKEN") ||
       envKey.source.toLowerCase().includes("oauth");
-    const label = isOAuthEnv ? "OAuth (env)" : maskApiKey(envKey.apiKey);
+    const label = isOAuthEnv ? "OAuth (env)" : credentialState(envKey.apiKey);
     return { label, source: mode === "verbose" ? envKey.source : "" };
   }
   const customKey = getCustomProviderApiKey(cfg, provider);
   if (customKey) {
     return {
-      label: maskApiKey(customKey),
+      label: credentialState(customKey),
       source: mode === "verbose" ? `models.json: ${formatPath(modelsPath)}` : "",
     };
   }
