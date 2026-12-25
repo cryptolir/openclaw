@@ -81,3 +81,4 @@ jobs:
           python3 scripts/ops/test_probe_complete.py
           python3 scripts/ops/test_no_pipe_into_grep_q.py
           python3 scripts/ops/test_model_failures.py
+          python3 scripts/ops/test_provision_env_mode.py
