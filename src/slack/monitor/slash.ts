@@ -5,11 +5,8 @@ import { formatAllowlistMatchMeta } from "../../channels/allowlist-match.js";
 import { resolveCommandAuthorizedFromAuthorizers } from "../../channels/command-gating.js";
 import { resolveNativeCommandsEnabled, resolveNativeSkillsEnabled } from "../../config/commands.js";
 import { danger, logVerbose } from "../../globals.js";
-import { buildPairingReply } from "../../pairing/pairing-messages.js";
-import {
-  readChannelAllowFromStore,
-  upsertChannelPairingRequest,
-} from "../../pairing/pairing-store.js";
+import { notePairingStranger } from "../../pairing/ask-email.js";
+import { readChannelAllowFromStore } from "../../pairing/pairing-store.js";
 import { chunkItems } from "../../utils/chunk-items.js";
 import type { ResolvedSlackAccount } from "../accounts.js";
 import {
@@ -377,10 +374,12 @@ export async function registerSlackMonitorSlashCommands(params: {
           const allowMatchMeta = formatAllowlistMatchMeta(allowMatch);
           if (!allowMatch.allowed) {
             if (ctx.dmPolicy === "pairing") {
-              const { code, created } = await upsertChannelPairingRequest({
+              const { created, reply } = await notePairingStranger({
                 channel: "slack",
                 id: command.user_id,
                 meta: { name: senderName },
+                text: command.text,
+                idLine: `Your Slack user id: ${command.user_id}`,
               });
               if (created) {
                 logVerbose(
@@ -388,12 +387,10 @@ export async function registerSlackMonitorSlashCommands(params: {
                     senderName ?? "unknown"
                   } (${allowMatchMeta})`,
                 );
+              }
+              if (reply) {
                 await respond({
-                  text: buildPairingReply({
-                    channel: "slack",
-                    idLine: `Your Slack user id: ${command.user_id}`,
-                    code,
-                  }),
+                  text: reply,
                   response_type: "ephemeral",
                 });
               }

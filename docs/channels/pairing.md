@@ -23,6 +23,8 @@ When a channel is configured with DM policy `pairing`, unknown senders get a sho
 
 Default DM policies are documented in: [Security](/gateway/security)
 
+On Telegram and Slack the message asks for an **email address** instead of giving a code while the file `<channel>-ask-email` in the credentials folder is less than 2 hours old. A dashboard that collects the requests renews that file. The address is kept with the request (`meta.email`) and is not verified. Approving works the same.
+
 Pairing codes:
 
 - 8 characters, uppercase, no ambiguous chars (`0O1I`).

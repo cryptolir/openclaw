@@ -44,13 +44,13 @@ type AllowFromStore = {
   allowFrom: string[];
 };
 
-function resolveCredentialsDir(env: NodeJS.ProcessEnv = process.env): string {
+export function resolveCredentialsDir(env: NodeJS.ProcessEnv = process.env): string {
   const stateDir = resolveStateDir(env, () => resolveRequiredHomeDir(env, os.homedir));
   return resolveOAuthDir(env, stateDir);
 }
 
 /** Sanitize channel ID for use in filenames (prevent path traversal). */
-function safeChannelKey(channel: PairingChannel): string {
+export function safeChannelKey(channel: PairingChannel): string {
   const raw = String(channel).trim().toLowerCase();
   if (!raw) {
     throw new Error("invalid pairing channel");
@@ -445,7 +445,7 @@ export async function upsertChannelPairingRequest(params: {
   env?: NodeJS.ProcessEnv;
   /** Extension channels can pass their adapter directly to bypass registry lookup. */
   pairingAdapter?: ChannelPairingAdapter;
-}): Promise<{ code: string; created: boolean }> {
+}): Promise<{ code: string; created: boolean; emailIsNew?: boolean }> {
   const env = params.env ?? process.env;
   const filePath = resolvePairingPath(params.channel, env);
   return await withFileLock(
@@ -491,7 +491,11 @@ export async function upsertChannelPairingRequest(params: {
           code,
           createdAt: existing?.createdAt ?? now,
           lastSeenAt: now,
-          meta: meta ?? existing?.meta,
+          // An email they gave stays when a later message has none.
+          meta:
+            meta && existing?.meta?.email
+              ? { email: existing.meta.email, ...meta }
+              : (meta ?? existing?.meta),
         };
         reqs[existingIdx] = next;
         const { requests: capped } = pruneExcessRequests(reqs, PAIRING_PENDING_MAX);
@@ -499,7 +503,7 @@ export async function upsertChannelPairingRequest(params: {
           version: 1,
           requests: capped,
         } satisfies PairingStore);
-        return { code, created: false };
+        return { code, created: false, emailIsNew: Boolean(meta?.email && !existing?.meta?.email) };
       }
 
       const { requests: capped, removed: cappedRemoved } = pruneExcessRequests(
@@ -528,7 +532,7 @@ export async function upsertChannelPairingRequest(params: {
         version: 1,
         requests: [...reqs, next],
       } satisfies PairingStore);
-      return { code, created: true };
+      return { code, created: true, emailIsNew: Boolean(meta?.email) };
     },
   );
 }
