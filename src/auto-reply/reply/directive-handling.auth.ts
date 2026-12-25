@@ -13,7 +13,9 @@ import {
 import { findNormalizedProviderValue, normalizeProviderId } from "../../agents/model-selection.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import { shortenHomePath } from "../../utils.js";
-import { maskApiKey } from "../../utils/mask-api-key.js";
+
+// This text goes out in chat (/model status), so it never carries characters of a credential.
+const maskApiKey = (value: string): string => (value.trim() ? "set" : "missing");
 
 export type ModelAuthDetailMode = "compact" | "verbose";
 
