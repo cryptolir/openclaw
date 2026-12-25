@@ -28,8 +28,7 @@ import { recordInboundSession } from "../../../channels/session.js";
 import { readSessionUpdatedAt, resolveStorePath } from "../../../config/sessions.js";
 import { logVerbose, shouldLogVerbose } from "../../../globals.js";
 import { enqueueSystemEvent } from "../../../infra/system-events.js";
-import { buildPairingReply } from "../../../pairing/pairing-messages.js";
-import { upsertChannelPairingRequest } from "../../../pairing/pairing-store.js";
+import { notePairingStranger } from "../../../pairing/ask-email.js";
 import { resolveAgentRoute } from "../../../routing/resolve-route.js";
 import { resolveThreadSessionKeys } from "../../../routing/session-key.js";
 import type { ResolvedSlackAccount } from "../../accounts.js";
@@ -148,10 +147,12 @@ export async function prepareSlackMessage(params: {
         if (ctx.dmPolicy === "pairing") {
           const sender = await ctx.resolveUserName(directUserId);
           const senderName = sender?.name ?? undefined;
-          const { code, created } = await upsertChannelPairingRequest({
+          const { created, reply } = await notePairingStranger({
             channel: "slack",
             id: directUserId,
             meta: { name: senderName },
+            text: message.text,
+            idLine: `Your Slack user id: ${directUserId}`,
           });
           if (created) {
             logVerbose(
@@ -159,20 +160,14 @@ export async function prepareSlackMessage(params: {
                 senderName ?? "unknown"
               } (${allowMatchMeta})`,
             );
+          }
+          if (reply) {
             try {
-              await sendMessageSlack(
-                message.channel,
-                buildPairingReply({
-                  channel: "slack",
-                  idLine: `Your Slack user id: ${directUserId}`,
-                  code,
-                }),
-                {
-                  token: ctx.botToken,
-                  client: ctx.app.client,
-                  accountId: account.accountId,
-                },
-              );
+              await sendMessageSlack(message.channel, reply, {
+                token: ctx.botToken,
+                client: ctx.app.client,
+                accountId: account.accountId,
+              });
             } catch (err) {
               logVerbose(`slack pairing reply failed for ${message.user}: ${String(err)}`);
             }

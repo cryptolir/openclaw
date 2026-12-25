@@ -30,8 +30,8 @@ import { readSessionUpdatedAt, resolveStorePath } from "../config/sessions.js";
 import type { DmPolicy, TelegramGroupConfig, TelegramTopicConfig } from "../config/types.js";
 import { logVerbose, shouldLogVerbose } from "../globals.js";
 import { recordChannelActivity } from "../infra/channel-activity.js";
-import { buildPairingReply, buildAllowlistReply } from "../pairing/pairing-messages.js";
-import { upsertChannelPairingRequest } from "../pairing/pairing-store.js";
+import { notePairingStranger } from "../pairing/ask-email.js";
+import { buildAllowlistReply } from "../pairing/pairing-messages.js";
 import { resolveAgentRoute } from "../routing/resolve-route.js";
 import { resolveThreadSessionKeys } from "../routing/session-key.js";
 
@@ -327,7 +327,7 @@ export const buildTelegramMessageContext = async ({
                 }
               | undefined;
             const telegramUserId = from?.id ? String(from.id) : candidate;
-            const { code, created } = await upsertChannelPairingRequest({
+            const { created, reply } = await notePairingStranger({
               channel: "telegram",
               id: telegramUserId,
               accountId: account.accountId,
@@ -336,6 +336,9 @@ export const buildTelegramMessageContext = async ({
                 firstName: from?.first_name,
                 lastName: from?.last_name,
               },
+              text: msg.text ?? msg.caption,
+              idLine: `Your Telegram user id: ${telegramUserId}`,
+              widgetUrl: resolveWidgetUrl(),
             });
             if (created) {
               logger.info(
@@ -350,18 +353,11 @@ export const buildTelegramMessageContext = async ({
                 },
                 "telegram pairing request",
               );
+            }
+            if (reply) {
               await withTelegramApiErrorLogging({
                 operation: "sendMessage",
-                fn: () =>
-                  bot.api.sendMessage(
-                    chatId,
-                    buildPairingReply({
-                      channel: "telegram",
-                      idLine: `Your Telegram user id: ${telegramUserId}`,
-                      code,
-                      widgetUrl: resolveWidgetUrl(),
-                    }),
-                  ),
+                fn: () => bot.api.sendMessage(chatId, reply),
               });
             }
           } catch (err) {
