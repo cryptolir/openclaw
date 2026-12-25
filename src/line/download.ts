@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { messagingApi } from "@line/bot-sdk";
 import { logVerbose } from "../globals.js";
+import { resolvePreferredOpenClawTmpDir } from "../infra/tmp-openclaw-dir.js";
 import { buildRandomTempFilePath } from "../plugin-sdk/temp-path.js";
 
 interface DownloadResult {
@@ -39,7 +40,10 @@ export async function downloadLineMedia(
   const ext = getExtensionForContentType(contentType);
 
   // Use random temp names; never derive paths from external message identifiers.
-  const filePath = buildRandomTempFilePath({ prefix: "line-media", extension: ext });
+  // Under the OpenClaw temp folder, which inbound media reads allow.
+  const tmpDir = resolvePreferredOpenClawTmpDir();
+  await fs.promises.mkdir(tmpDir, { recursive: true, mode: 0o700 });
+  const filePath = buildRandomTempFilePath({ prefix: "line-media", extension: ext, tmpDir });
 
   await fs.promises.writeFile(filePath, buffer);
 

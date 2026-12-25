@@ -136,6 +136,20 @@ function buildParams(commandBody: string, cfg: OpenClawConfig, ctxOverrides?: Pa
 }
 
 describe("handleCommands gating", () => {
+  it("runs no command when the context denies commands", async () => {
+    resetBashChatCommandForTests();
+    const cfg = {
+      commands: { bash: true, config: true, text: true, allowFrom: { "*": ["*"] } },
+      whatsapp: { allowFrom: ["*"] },
+    } as OpenClawConfig;
+    for (const body of ["/bash echo hi", "/config show", "/status", "/reset"]) {
+      const params = buildParams(body, cfg, { CommandsDenied: true, CommandAuthorized: true });
+      expect(params.command.isAuthorizedSender, body).toBe(false);
+      const result = await handleCommands(params);
+      expect(result.reply, body).toBeUndefined();
+    }
+  });
+
   it("blocks /bash when disabled", async () => {
     resetBashChatCommandForTests();
     const cfg = {

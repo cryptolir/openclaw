@@ -354,6 +354,11 @@ export function resolveCommandAuthorization(params: {
     // Fall back to existing behavior
     isAuthorizedSender = commandAuthorized && isOwnerForCommands;
   }
+  // A caller that forwards other people's text can switch commands off for the
+  // message; no allowlist turns them back on.
+  if (ctx.CommandsDenied === true) {
+    isAuthorizedSender = false;
+  }
 
   return {
     providerId,

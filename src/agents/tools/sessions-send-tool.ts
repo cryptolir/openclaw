@@ -58,6 +58,7 @@ export function createSessionsSendTool(opts?: {
       const sessionVisibility = resolveEffectiveSessionToolsVisibility({
         cfg,
         sandboxed: opts?.sandboxed === true,
+        requesterSessionKey: opts?.agentSessionKey,
       });
 
       const sessionKeyParam = readStringParam(params, "sessionKey");

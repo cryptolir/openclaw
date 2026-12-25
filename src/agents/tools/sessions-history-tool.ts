@@ -200,6 +200,7 @@ export function createSessionsHistoryTool(opts?: {
       const visibility = resolveEffectiveSessionToolsVisibility({
         cfg,
         sandboxed: opts?.sandboxed === true,
+        requesterSessionKey: opts?.agentSessionKey,
       });
       const visibilityGuard = await createSessionVisibilityGuard({
         action: "history",

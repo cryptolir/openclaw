@@ -59,9 +59,39 @@ function parseContentDispositionFileName(header?: string | null): string | undef
   return undefined;
 }
 
+/** How much of an error response body is read for the error message. */
+const ERROR_BODY_MAX_BYTES = 8 * 1024;
+
+/** Reads at most `maxBytes` of the body, then cancels the rest of the stream. */
+async function readBodyPrefix(res: Response, maxBytes: number): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) {
+    return "";
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      if (value?.byteLength) {
+        const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+        chunks.push(chunk.subarray(0, maxBytes - total));
+        total += chunk.byteLength;
+      }
+    }
+  } finally {
+    // Stop the download; the body may be very large or never end.
+    await reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 async function readErrorBodySnippet(res: Response, maxChars = 200): Promise<string | undefined> {
   try {
-    const text = await res.text();
+    const text = await readBodyPrefix(res, ERROR_BODY_MAX_BYTES);
     if (!text) {
       return undefined;
     }

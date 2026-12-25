@@ -1,9 +1,13 @@
+import path from "node:path";
 import { completeSimple, type AssistantMessage } from "@mariozechner/pi-ai";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { getApiKeyForModel } from "../agents/model-auth.js";
 import { resolveModel } from "../agents/pi-embedded-runner/model.js";
 import type { OpenClawConfig } from "../config/config.js";
+import { resolvePreferredOpenClawTmpDir } from "../infra/tmp-openclaw-dir.js";
+import { getAgentScopedMediaLocalRoots } from "../media/local-roots.js";
 import { withEnv } from "../test-utils/env.js";
+import { loadWebMedia } from "../web/media.js";
 import * as tts from "./tts.js";
 
 vi.mock("@mariozechner/pi-ai", () => ({
@@ -503,6 +507,28 @@ describe("tts", () => {
 
         expect(result).toBe(payload);
         expect(fetchMock).not.toHaveBeenCalled();
+      });
+    });
+
+    it("writes the voice file where reply media may be read from", async () => {
+      await withMockedAutoTtsFetch(async () => {
+        const result = await maybeApplyTtsToPayload({
+          payload: { text: "Hello world" },
+          cfg: baseCfg,
+          kind: "final",
+          inboundAudio: true,
+        });
+
+        const voicePath = result.mediaUrl;
+        if (!voicePath) {
+          throw new Error("expected a voice file path");
+        }
+        const rel = path.relative(resolvePreferredOpenClawTmpDir(), voicePath);
+        expect(rel.startsWith("..") || path.isAbsolute(rel)).toBe(false);
+        const media = await loadWebMedia(voicePath, {
+          localRoots: getAgentScopedMediaLocalRoots(baseCfg, "main"),
+        });
+        expect(media.buffer.length).toBe(1);
       });
     });
 

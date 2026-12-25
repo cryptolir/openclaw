@@ -27,6 +27,32 @@ afterEach(() => {
 });
 
 describe("resolveCommandAuthorization", () => {
+  it("keeps commands off when the context denies them, whatever the allowlists say", () => {
+    const ctx = {
+      Provider: "webchat",
+      Surface: "webchat",
+      SenderId: "client-1",
+      CommandsDenied: true,
+    } as MsgContext;
+
+    for (const cfg of [
+      {} as OpenClawConfig,
+      { commands: { allowFrom: { "*": ["*"] } } } as OpenClawConfig,
+      { commands: { ownerAllowFrom: ["*"] } } as OpenClawConfig,
+    ]) {
+      expect(
+        resolveCommandAuthorization({ ctx, cfg, commandAuthorized: true }).isAuthorizedSender,
+      ).toBe(false);
+      expect(
+        resolveCommandAuthorization({
+          ctx: { ...ctx, CommandsDenied: undefined },
+          cfg,
+          commandAuthorized: true,
+        }).isAuthorizedSender,
+      ).toBe(true);
+    }
+  });
+
   it("falls back from empty SenderId to SenderE164", () => {
     const cfg = {
       channels: { whatsapp: { allowFrom: ["+123"] } },

@@ -648,9 +648,13 @@ export async function runHeartbeatOnce(opts: {
   const pendingEvents = shouldInspectPendingEvents
     ? pendingEventEntries.map((event) => event.text)
     : [];
+  // An event marked untrusted quotes outside content (command output). It is
+  // never reminder content: it stays queued and reaches the model with the
+  // other system events, under the untrusted heading.
   const cronEvents = pendingEventEntries
     .filter(
       (event) =>
+        event.trusted !== false &&
         (isCronEventReason || event.contextKey?.startsWith("cron:")) &&
         isCronSystemEvent(event.text),
     )

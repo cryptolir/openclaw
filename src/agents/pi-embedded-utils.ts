@@ -1,5 +1,6 @@
 import type { AgentMessage } from "@mariozechner/pi-agent-core";
 import type { AssistantMessage } from "@mariozechner/pi-ai";
+import { HEARTBEAT_TOKEN, SILENT_REPLY_TOKEN } from "../auto-reply/tokens.js";
 import { extractTextFromChatContent } from "../shared/chat-content.js";
 import { stripReasoningTagsFromText } from "../shared/text/reasoning-tags.js";
 import { sanitizeUserFacingText } from "./pi-embedded-helpers.js";
@@ -207,16 +208,92 @@ export function stripThinkingTagsFromText(text: string): string {
   return stripReasoningTagsFromText(text, { mode: "strict", trim: "both" });
 }
 
+function sanitizeAssistantTextBlock(text: string): string {
+  return stripThinkingTagsFromText(
+    stripDowngradedToolCallText(stripMinimaxToolCallXml(text)),
+  ).trim();
+}
+
+/**
+ * Starts that only work at the beginning of a line: a media line, a `[[...]]`
+ * reply tag, and the reply tokens the gateway looks for at the start of text.
+ */
+const LINE_START_TOKEN_RE = new RegExp(
+  `^(?:MEDIA:|\\[\\[|(?:${SILENT_REPLY_TOKEN}|${HEARTBEAT_TOKEN})(?=$|\\W))`,
+);
+const SENTENCE_END_RE = /[.!?:]$/;
+
+/**
+ * What goes between two pieces of text that only thinking separated, when
+ * neither piece (nor a skipped blank block) carries whitespace at the join.
+ * A sentence end, or a next piece that must start its line, gets a line
+ * break; anything else is one run of text cut mid-sentence or mid-word.
+ */
+function resolveBareThinkingJoin(previous: string, next: string): string {
+  return SENTENCE_END_RE.test(previous) || LINE_START_TOKEN_RE.test(next) ? "\n" : "";
+}
+
+/**
+ * Joins the text blocks of an assistant message.
+ *
+ * A thinking block can cut one answer into two text blocks ("Hi, this" +
+ * " is ..."). When only thinking sits between two text blocks they are one
+ * run of text: join them with their own edge whitespace, plus that of any
+ * whitespace-only block skipped in between. With no whitespace at all, see
+ * `resolveBareThinkingJoin`. Blocks next to each other, or split by anything
+ * else (a tool call), join with a newline.
+ */
+function joinAssistantTextBlocks(content: readonly unknown[]): string {
+  let out = "";
+  let gap: "none" | "thinking" | "other" = "none";
+  let prevTrailing = "";
+  // Whitespace-only text blocks seen since the last piece of text.
+  let skippedWhitespace = "";
+  for (const block of content) {
+    if (!block || typeof block !== "object") {
+      continue;
+    }
+    const record = block as Record<string, unknown>;
+    if (record.type === "text") {
+      const raw = typeof record.text === "string" ? record.text : "";
+      const clean = sanitizeAssistantTextBlock(raw);
+      if (!clean) {
+        if (raw && !raw.trim()) {
+          skippedWhitespace += raw;
+        }
+        continue;
+      }
+      if (!out) {
+        out = clean;
+      } else if (gap === "thinking") {
+        const whitespace = prevTrailing + skippedWhitespace + (/^\s*/.exec(raw)?.[0] ?? "");
+        out += (whitespace || resolveBareThinkingJoin(out, clean)) + clean;
+      } else {
+        out += `\n${clean}`;
+      }
+      prevTrailing = /\s*$/.exec(raw)?.[0] ?? "";
+      skippedWhitespace = "";
+      gap = "none";
+    } else if (record.type === "thinking" || record.type === "redacted_thinking") {
+      if (gap === "none") {
+        gap = "thinking";
+      }
+    } else {
+      gap = "other";
+    }
+  }
+  return out.trim();
+}
+
 export function extractAssistantText(msg: AssistantMessage): string {
-  const extracted =
-    extractTextFromChatContent(msg.content, {
-      sanitizeText: (text) =>
-        stripThinkingTagsFromText(
-          stripDowngradedToolCallText(stripMinimaxToolCallXml(text)),
-        ).trim(),
-      joinWith: "\n",
-      normalizeText: (text) => text.trim(),
-    }) ?? "";
+  const content: unknown = msg.content;
+  const extracted = Array.isArray(content)
+    ? joinAssistantTextBlocks(content)
+    : (extractTextFromChatContent(content, {
+        sanitizeText: sanitizeAssistantTextBlock,
+        joinWith: "\n",
+        normalizeText: (text) => text.trim(),
+      }) ?? "");
   // Only apply keyword-based error rewrites when the assistant message is actually an error.
   // Otherwise normal prose that *mentions* errors (e.g. "context overflow") can get clobbered.
   const errorContext = msg.stopReason === "error" || Boolean(msg.errorMessage?.trim());

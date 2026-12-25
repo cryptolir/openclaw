@@ -8,6 +8,7 @@ import { formatErrorMessage } from "../../infra/errors.js";
 import { retryAsync } from "../../infra/retry.js";
 import { mediaKindFromMime } from "../../media/constants.js";
 import { fetchRemoteMedia } from "../../media/fetch.js";
+import { isLocalMediaAccessError } from "../../media/media-text-fallback.js";
 import { isGifMedia } from "../../media/mime.js";
 import { saveMediaBuffer } from "../../media/store.js";
 import type { RuntimeEnv } from "../../runtime.js";
@@ -115,7 +116,7 @@ export async function deliverReplies(params: {
       | { buttons?: TelegramInlineButtons }
       | undefined;
     const replyMarkup = buildInlineKeyboard(telegramData?.buttons);
-    if (mediaList.length === 0) {
+    const sendTextOnly = async () => {
       const chunks = chunkText(reply.text || "");
       let sentTextChunk = false;
       for (let i = 0; i < chunks.length; i += 1) {
@@ -140,18 +141,35 @@ export async function deliverReplies(params: {
       if (replyToMessageIdForPayload && !hasReplied && sentTextChunk) {
         hasReplied = true;
       }
+    };
+    if (mediaList.length === 0) {
+      await sendTextOnly();
       continue;
     }
     // media with optional caption on first item
     let first = true;
+    // Set when a local file may not be sent; the reply then goes out without it.
+    let mediaRefusal: unknown;
     // Track if we need to send a follow-up text message after media
     // (when caption exceeds Telegram's 1024-char limit)
     let pendingFollowUpText: string | undefined;
     for (const mediaUrl of mediaList) {
       const isFirstMedia = first;
-      const media = await loadWebMedia(mediaUrl, {
-        localRoots: params.mediaLocalRoots,
-      });
+      let media: Awaited<ReturnType<typeof loadWebMedia>>;
+      try {
+        media = await loadWebMedia(mediaUrl, {
+          localRoots: params.mediaLocalRoots,
+        });
+      } catch (err) {
+        if (!isLocalMediaAccessError(err)) {
+          throw err;
+        }
+        // Skip this file. The caption moves to the next file, or the text is
+        // sent alone below when no file is left.
+        mediaRefusal = err;
+        runtime.error?.(warn(`telegram reply media skipped: ${String(err)}`));
+        continue;
+      }
       const kind = mediaKindFromMime(media.contentType ?? undefined);
       const isGif = isGifMedia({
         contentType: media.contentType,
@@ -295,6 +313,13 @@ export async function deliverReplies(params: {
       if (replyToMessageIdForPayload && !hasReplied) {
         hasReplied = true;
       }
+    }
+    if (first && mediaRefusal !== undefined) {
+      // No file went out: still deliver the text of the reply.
+      if (!reply.text?.trim()) {
+        throw mediaRefusal;
+      }
+      await sendTextOnly();
     }
   }
 

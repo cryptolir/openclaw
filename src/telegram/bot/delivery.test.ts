@@ -1,3 +1,6 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import type { Bot } from "grammy";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeEnv } from "../../runtime.js";
@@ -18,9 +21,13 @@ type DeliverWithParams = Omit<
   Partial<Pick<DeliverRepliesParams, "replyToMode" | "textLimit">>;
 type RuntimeStub = Pick<RuntimeEnv, "error" | "log" | "exit">;
 
-vi.mock("../../web/media.js", () => ({
-  loadWebMedia: (...args: unknown[]) => loadWebMedia(...args),
-}));
+vi.mock("../../web/media.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../web/media.js")>();
+  return {
+    ...actual,
+    loadWebMedia: (...args: unknown[]) => loadWebMedia(...args),
+  };
+});
 
 vi.mock("grammy", () => ({
   InputFile: class {
@@ -338,5 +345,100 @@ describe("deliverReplies", () => {
 
     expect(sendVoice).toHaveBeenCalledTimes(1);
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+  describe("local file that may not be sent", () => {
+    async function useRealMediaLoader() {
+      const actual =
+        await vi.importActual<typeof import("../../web/media.js")>("../../web/media.js");
+      loadWebMedia.mockImplementation((...args: unknown[]) =>
+        actual.loadWebMedia(...(args as Parameters<typeof actual.loadWebMedia>)),
+      );
+    }
+
+    it("still delivers the text of a reply that names a file in plain /tmp", async () => {
+      await useRealMediaLoader();
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "plain-tmp-reply-"));
+      const filePath = path.join(dir, "x.png");
+      await fs.writeFile(filePath, Buffer.from("not sent"));
+      const runtime = createRuntime();
+      const sendMessage = vi.fn().mockResolvedValue({ message_id: 7, chat: { id: "123" } });
+      const sendPhoto = vi.fn();
+      const sendDocument = vi.fn();
+      const bot = createBot({ sendMessage, sendPhoto, sendDocument });
+      try {
+        const result = await deliverReplies({
+          ...baseDeliveryParams,
+          replies: [{ text: "Here is the chart.", mediaUrl: filePath }],
+          runtime,
+          bot,
+        });
+
+        expect(result.delivered).toBe(true);
+        expect(sendMessage).toHaveBeenCalledTimes(1);
+        expect(sendMessage.mock.calls[0]?.[1]).toContain("Here is the chart.");
+        expect(sendPhoto).not.toHaveBeenCalled();
+        expect(sendDocument).not.toHaveBeenCalled();
+        expect(runtime.error).toHaveBeenCalledTimes(1);
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("moves the caption to the next file when the first one may not be sent", async () => {
+      const { LocalMediaAccessError } =
+        await vi.importActual<typeof import("../../web/media.js")>("../../web/media.js");
+      loadWebMedia.mockRejectedValueOnce(
+        new LocalMediaAccessError("path-not-allowed", "not under an allowed directory"),
+      );
+      mockMediaLoad("ok.png", "image/png", "image");
+      const runtime = createRuntime();
+      const sendMessage = vi.fn();
+      const sendPhoto = vi.fn().mockResolvedValue({ message_id: 8, chat: { id: "123" } });
+      const bot = createBot({ sendMessage, sendPhoto });
+
+      await deliverWith({
+        replies: [{ text: "Two files.", mediaUrls: ["/tmp/a.png", "https://example.com/ok.png"] }],
+        runtime,
+        bot,
+      });
+
+      expect(sendPhoto).toHaveBeenCalledTimes(1);
+      expect(sendPhoto.mock.calls[0]?.[2]).toEqual(
+        expect.objectContaining({ caption: "Two files." }),
+      );
+      expect(sendMessage).not.toHaveBeenCalled();
+    });
+
+    it("throws the refusal when the reply has no text to fall back to", async () => {
+      await useRealMediaLoader();
+      const runtime = createRuntime();
+      const sendMessage = vi.fn();
+      const bot = createBot({ sendMessage });
+
+      await expect(
+        deliverWith({
+          replies: [{ mediaUrl: path.join(os.tmpdir(), "missing-plain-tmp-file.png") }],
+          runtime,
+          bot,
+        }),
+      ).rejects.toThrow(/not under an allowed directory/i);
+      expect(sendMessage).not.toHaveBeenCalled();
+    });
+
+    it("does not turn other media errors into a text-only reply", async () => {
+      loadWebMedia.mockRejectedValueOnce(new Error("fetch failed"));
+      const runtime = createRuntime();
+      const sendMessage = vi.fn();
+      const bot = createBot({ sendMessage });
+
+      await expect(
+        deliverWith({
+          replies: [{ text: "caption", mediaUrl: "https://example.com/a.png" }],
+          runtime,
+          bot,
+        }),
+      ).rejects.toThrow("fetch failed");
+      expect(sendMessage).not.toHaveBeenCalled();
+    });
   });
 });

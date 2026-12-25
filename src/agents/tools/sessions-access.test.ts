@@ -46,6 +46,46 @@ describe("resolveEffectiveSessionToolsVisibility", () => {
   });
 });
 
+describe("end-user chat sessions", () => {
+  it("keeps an end-user session to its own tree whatever the configured visibility", async () => {
+    for (const configured of ["all", "agent", "tree"]) {
+      const cfg = {
+        tools: { sessions: { visibility: configured }, agentToAgent: { enabled: true } },
+        agents: { defaults: { sandbox: { sessionToolsVisibility: "all" } } },
+      } as unknown as OpenClawConfig;
+      for (const requesterSessionKey of [
+        "agent:main:anon:visitor1",
+        "agent:main:app:ns:user1:conv1",
+        "agent:main:member:someone@example.com",
+      ]) {
+        for (const sandboxed of [false, true]) {
+          expect(
+            resolveEffectiveSessionToolsVisibility({ cfg, sandboxed, requesterSessionKey }),
+          ).toBe("tree");
+        }
+      }
+      expect(
+        resolveEffectiveSessionToolsVisibility({
+          cfg,
+          sandboxed: false,
+          requesterSessionKey: "agent:main:main",
+        }),
+      ).toBe(configured);
+    }
+  });
+
+  it("keeps a configured self visibility", () => {
+    const cfg = { tools: { sessions: { visibility: "self" } } } as unknown as OpenClawConfig;
+    expect(
+      resolveEffectiveSessionToolsVisibility({
+        cfg,
+        sandboxed: false,
+        requesterSessionKey: "agent:main:anon:visitor1",
+      }),
+    ).toBe("self");
+  });
+});
+
 describe("sandbox session-tools context", () => {
   it("defaults sandbox visibility clamp to spawned", () => {
     expect(resolveSandboxSessionToolsVisibility({} as unknown as OpenClawConfig)).toBe("spawned");

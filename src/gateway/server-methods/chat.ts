@@ -22,6 +22,7 @@ import {
 } from "../chat-abort.js";
 import { type ChatImageContent, parseMessageWithAttachments } from "../chat-attachments.js";
 import { stripEnvelopeFromMessages } from "../chat-sanitize.js";
+import { resolveChatSendCommandAuth } from "../chat-send-command-auth.js";
 import { GATEWAY_CLIENT_CAPS, hasGatewayClientCap } from "../protocol/client-info.js";
 import {
   ErrorCodes,
@@ -907,6 +908,17 @@ export const chatHandlers: GatewayRequestHandlers = {
       // See: https://github.com/moltbot/moltbot/issues/3658
       const stampedMessage = injectTimestamp(parsedMessage, timestampOptsFromConfig(cfg));
 
+      // End-user sessions (public, app, member chat) get no chat commands;
+      // an operator's own chat keeps them.
+      const commandAuth = resolveChatSendCommandAuth({
+        rawSessionKey,
+        sessionKey,
+        requestAppUserId: p.appUserId,
+        storedAppUserId: entry?.appUserId,
+        message: rawMessage,
+        hasAttachments: normalizedAttachments.length > 0,
+      });
+
       const ctx: MsgContext = {
         Body: parsedMessage,
         BodyForAgent: stampedMessage,
@@ -918,7 +930,8 @@ export const chatHandlers: GatewayRequestHandlers = {
         Surface: INTERNAL_MESSAGE_CHANNEL,
         OriginatingChannel: INTERNAL_MESSAGE_CHANNEL,
         ChatType: "direct",
-        CommandAuthorized: true,
+        CommandAuthorized: commandAuth.commandAuthorized,
+        CommandsDenied: commandAuth.commandsDenied,
         MessageSid: clientRunId,
         SenderId: clientInfo?.id,
         SenderName: clientInfo?.displayName,

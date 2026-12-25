@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
+import { mkdirSync } from "node:fs";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
+import { resolvePreferredOpenClawTmpDir } from "../infra/tmp-openclaw-dir.js";
 
 function sanitizePrefix(prefix: string): string {
   const normalized = prefix.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -27,6 +28,16 @@ function sanitizeFileName(fileName: string): string {
   return normalized || "download.bin";
 }
 
+/**
+ * Default folder for temp files: the OpenClaw temp folder, not the shared
+ * system temp dir. Files saved there can be sent back as reply media.
+ */
+function ensureDefaultTempRoot(): string {
+  const root = resolvePreferredOpenClawTmpDir();
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  return root;
+}
+
 export function buildRandomTempFilePath(params: {
   prefix: string;
   extension?: string;
@@ -42,7 +53,10 @@ export function buildRandomTempFilePath(params: {
       ? Math.trunc(nowCandidate)
       : Date.now();
   const uuid = params.uuid?.trim() || crypto.randomUUID();
-  return path.join(params.tmpDir ?? os.tmpdir(), `${prefix}-${now}-${uuid}${extension}`);
+  return path.join(
+    params.tmpDir ?? ensureDefaultTempRoot(),
+    `${prefix}-${now}-${uuid}${extension}`,
+  );
 }
 
 export async function withTempDownloadPath<T>(
@@ -53,7 +67,10 @@ export async function withTempDownloadPath<T>(
   },
   fn: (tmpPath: string) => Promise<T>,
 ): Promise<T> {
-  const tempRoot = params.tmpDir ?? os.tmpdir();
+  const tempRoot = params.tmpDir ?? resolvePreferredOpenClawTmpDir();
+  if (!params.tmpDir) {
+    await mkdir(tempRoot, { recursive: true, mode: 0o700 });
+  }
   const prefix = `${sanitizePrefix(params.prefix)}-`;
   const dir = await mkdtemp(path.join(tempRoot, prefix));
   const tmpPath = path.join(dir, sanitizeFileName(params.fileName ?? "download.bin"));
