@@ -31,17 +31,19 @@ async function asksForEmail(channel: PairingChannel, env: NodeJS.ProcessEnv): Pr
   }
 }
 
+/** Only the address, not the marks around it. The same in the dashboard (`lib/access-requests.ts`). */
+const EMAIL =
+  /(?<![\p{L}\p{N}.%+@-])[a-z0-9][a-z0-9._%+'-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?![\p{L}\p{N}@-])/giu;
+
 /** The one email address in a message, or undefined. Slack writes it as `<mailto:a@b.co|a@b.co>`. */
 export function emailInMessage(text: string | undefined): string | undefined {
   const found = (text ?? "")
     .slice(0, 2000)
     .replace(/mailto:/gi, "")
-    .match(/[^\s@<>()",;:|]+@[^\s@<>()",;:|]+/g);
-  const emails = new Set(found?.map((e) => e.replace(/[.!?]+$/, "").toLowerCase()));
+    .match(EMAIL);
+  const emails = new Set(found?.map((e) => e.toLowerCase()));
   const [email] = emails;
-  return emails.size === 1 && email.length <= 254 && /\.[^.]+$/.test(email.split("@")[1])
-    ? email
-    : undefined;
+  return emails.size === 1 && email.length <= 254 ? email : undefined;
 }
 
 /**
