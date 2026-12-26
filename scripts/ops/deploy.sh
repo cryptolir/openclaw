@@ -25,6 +25,7 @@ set -euo pipefail
 REGISTRY="europe-west1-docker.pkg.dev/gold-verve-459312-e7/openclaw-gateway/gateway"
 AGENTS_DIR="/root/.openclaw/agents"
 COMPOSE_DIR="/opt/openclaw"
+KEY_GUARD_DIR="/root/.openclaw/key-guard"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Rollback depth kept by the pre-pull image prune (see prune-gateway-images.sh).
 KEEP_RECENT=2
@@ -80,6 +81,7 @@ deploy_server() {
   local server="$1"
   local rolled=0
   local failed=0
+  local skipped=0
   local failed_list=""
 
   echo ""
@@ -122,6 +124,13 @@ deploy_server() {
     return 1
   }
 
+  # Step 2c: Does this image know the key guard? An Agent behind the guard holds only stand-in keys, so on an
+  # image that does not know it every AI call would fail. No clear answer counts as "no". Only grep runs.
+  local knows_guard=no
+  if ssh "$server" "timeout 60 docker run --rm --pull never --network none --cap-drop ALL --entrypoint grep ${IMAGE} -rqsF venice.key-guard:8787 /app/dist"; then
+    knows_guard=yes
+  fi
+
   # Step 3: Discover agents (only directories that contain a docker.env)
   echo ""
   echo "-> Discovering agents..."
@@ -135,6 +144,17 @@ deploy_server() {
   echo ""
   for agent in $agents; do
     local env_file="${AGENTS_DIR}/${agent}/docker.env"
+
+    # Behind the key guard: skipped, not failed, and the roll goes on. An unanswered question skips too.
+    if [[ "$knows_guard" == no ]]; then
+      local guard
+      guard=$(ssh "$server" "[ -e '${KEY_GUARD_DIR}/agents/${agent}.env' ] && echo guarded || echo none" || echo unknown)
+      if [[ "$guard" != none ]]; then
+        echo "  SKIPPED: ${agent} is behind the key guard and ${TAG} does not know it. Turn the Key guard off first." >&2
+        skipped=$((skipped + 1))
+        continue
+      fi
+    fi
 
     # Save current image for rollback and overwrite detection
     local prev_image
@@ -185,7 +205,7 @@ deploy_server() {
   # Summary
   echo ""
   echo "------------------------------------------------------"
-  echo "  ${server}: ${rolled} rolled, ${failed} failed"
+  echo "  ${server}: ${rolled} rolled, ${failed} failed, ${skipped} skipped"
   if [[ $failed -gt 0 ]]; then
     echo "  Failed agents:${failed_list}"
     echo "------------------------------------------------------"
