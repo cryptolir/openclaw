@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { type OpenClawConfig, loadConfig } from "../config/config.js";
+import { isKeyGuardAddress } from "../infra/key-guard.js";
 import { isRecord } from "../utils.js";
 import { resolveOpenClawAgentDir } from "./agent-paths.js";
 import {
@@ -169,7 +170,12 @@ export async function ensureOpenClawModelsJson(
         }
       }
 
-      mergedProviders = { ...existingProviders, ...providers };
+      // An entry from a time behind the key guard is not carried over: once the guard is off, nothing
+      // would ever take its address out of this file again.
+      const kept = Object.fromEntries(
+        Object.entries(existingProviders).filter(([, p]) => !isKeyGuardAddress(p?.baseUrl)),
+      );
+      mergedProviders = { ...kept, ...providers };
     }
   }
 

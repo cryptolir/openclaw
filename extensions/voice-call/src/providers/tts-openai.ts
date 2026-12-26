@@ -14,6 +14,16 @@
  */
 
 /**
+ * On a guarded Agent (AgentGlob key guard) the key here is a stand-in that only the guard on this
+ * server accepts. Fixed address, the same as src/infra/key-guard.ts.
+ */
+function openAIBaseUrl(): string {
+  return process.env.KEY_GUARD === "1"
+    ? "http://openai.key-guard:8787/openai"
+    : "https://api.openai.com/v1";
+}
+
+/**
  * OpenAI TTS configuration.
  */
 export interface OpenAITTSConfig {
@@ -108,7 +118,7 @@ export class OpenAITTSProvider {
       body.instructions = effectiveInstructions;
     }
 
-    const response = await fetch("https://api.openai.com/v1/audio/speech", {
+    const response = await fetch(`${openAIBaseUrl()}/audio/speech`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${this.apiKey}`,

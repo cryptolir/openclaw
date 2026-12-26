@@ -1,5 +1,6 @@
 import { DEFAULT_CONTEXT_TOKENS } from "../agents/defaults.js";
 import { parseModelRef } from "../agents/model-selection.js";
+import { configuredWithKeyGuard, isKeyGuardOn, withKeyGuard } from "../infra/key-guard.js";
 import { DEFAULT_AGENT_MAX_CONCURRENT, DEFAULT_SUBAGENT_MAX_CONCURRENT } from "./agent-limits.js";
 import { resolveTalkApiKey } from "./talk.js";
 import type { OpenClawConfig } from "./types.js";
@@ -173,8 +174,48 @@ export function applyTalkApiKey(config: OpenClawConfig): OpenClawConfig {
   };
 }
 
-export function applyModelDefaults(cfg: OpenClawConfig): OpenClawConfig {
+/**
+ * On a guarded Agent the model providers' own addresses become the key guard's. In memory only: a
+ * config write saves the difference to the file, so the file keeps what its owner wrote and turning
+ * the guard off needs no change to it. OpenAI and OpenRouter get an entry when there is none, or
+ * their built-in models would still go straight to the provider.
+ */
+export function applyKeyGuardDefaults(
+  cfg: OpenClawConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): OpenClawConfig {
+  if (!isKeyGuardOn(env)) {
+    return cfg;
+  }
+  const providers = { ...cfg.models?.providers };
+  for (const id of ["venice", "openrouter", "openai"] as const) {
+    const entry = providers[id];
+    if (entry?.baseUrl) {
+      providers[id] = { ...entry, baseUrl: configuredWithKeyGuard(id, entry.baseUrl, env) };
+    } else if (entry || id !== "venice") {
+      providers[id] = { ...entry, baseUrl: withKeyGuard(id, "", env), models: entry?.models ?? [] };
+    }
+  }
+  const next: OpenClawConfig = { ...cfg, models: { ...cfg.models, providers } };
+  const elevenlabs = cfg.messages?.tts?.elevenlabs;
+  if (elevenlabs?.baseUrl) {
+    next.messages = {
+      ...cfg.messages,
+      tts: {
+        ...cfg.messages?.tts,
+        elevenlabs: {
+          ...elevenlabs,
+          baseUrl: configuredWithKeyGuard("elevenlabs", elevenlabs.baseUrl, env),
+        },
+      },
+    };
+  }
+  return next;
+}
+
+export function applyModelDefaults(cfgFromFile: OpenClawConfig): OpenClawConfig {
   let mutated = false;
+  const cfg = applyKeyGuardDefaults(cfgFromFile);
   let nextCfg = cfg;
 
   const providerConfig = nextCfg.models?.providers;

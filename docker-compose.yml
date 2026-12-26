@@ -19,6 +19,9 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       BRAVE_API_KEY: ${BRAVE_API_KEY}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY}
+      # Key guard (dashboard plan docs/plans/active/key-guard.md): "1" only on a guarded Agent, whose
+      # five keys above are stand-ins. Empty = off, the provider's own address is used.
+      KEY_GUARD: ${KEY_GUARD:-}
       PYTHIA_BASE_PRIVATE_KEY: ${PYTHIA_BASE_PRIVATE_KEY}
       CLAUDE_AI_SESSION_KEY: ${CLAUDE_AI_SESSION_KEY}
       CLAUDE_WEB_SESSION_KEY: ${CLAUDE_WEB_SESSION_KEY}
@@ -127,6 +130,15 @@ services:
       # native-off heap/memory values in the plan's Rollback table: the old loader cannot boot
       # under the default 768 heap cap.
       JITI_TRY_NATIVE: ${OPENCLAW_JITI_TRY_NATIVE:-1}
+    # Key guard: names of the guard on this server's internal Docker address. One name per provider.
+    # They open nothing by themselves: without a valid stand-in key the guard refuses.
+    extra_hosts:
+      - "key-guard:host-gateway"
+      - "venice.key-guard:host-gateway"
+      - "openrouter.key-guard:host-gateway"
+      - "openai.key-guard:host-gateway"
+      - "brave.key-guard:host-gateway"
+      - "elevenlabs.key-guard:host-gateway"
     volumes:
       - ${OPENCLAW_CONFIG_DIR}:/home/node/.openclaw
       - ${OPENCLAW_WORKSPACE_DIR}:/home/node/.openclaw/workspace
@@ -184,6 +196,9 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       BRAVE_API_KEY: ${BRAVE_API_KEY}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY}
+      # Key guard (dashboard plan docs/plans/active/key-guard.md): "1" only on a guarded Agent, whose
+      # five keys above are stand-ins. Empty = off, the provider's own address is used.
+      KEY_GUARD: ${KEY_GUARD:-}
       PYTHIA_BASE_PRIVATE_KEY: ${PYTHIA_BASE_PRIVATE_KEY}
       BROWSER: echo
       CLAUDE_AI_SESSION_KEY: ${CLAUDE_AI_SESSION_KEY}
@@ -286,6 +301,15 @@ services:
       DEBOUNCE_API_KEY: ${DEBOUNCE_API_KEY:-}
       APIFY_TOKEN: ${APIFY_TOKEN:-}
       LEMLIST_API_KEY: ${LEMLIST_API_KEY:-}
+    # Key guard: names of the guard on this server's internal Docker address. One name per provider.
+    # They open nothing by themselves: without a valid stand-in key the guard refuses.
+    extra_hosts:
+      - "key-guard:host-gateway"
+      - "venice.key-guard:host-gateway"
+      - "openrouter.key-guard:host-gateway"
+      - "openai.key-guard:host-gateway"
+      - "brave.key-guard:host-gateway"
+      - "elevenlabs.key-guard:host-gateway"
     volumes:
       - ${OPENCLAW_CONFIG_DIR}:/home/node/.openclaw
       - ${OPENCLAW_WORKSPACE_DIR}:/home/node/.openclaw/workspace

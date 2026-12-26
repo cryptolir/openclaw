@@ -2,6 +2,7 @@ import type { StreamFn } from "@mariozechner/pi-agent-core";
 import type { SimpleStreamOptions } from "@mariozechner/pi-ai";
 import { streamSimple } from "@mariozechner/pi-ai";
 import type { OpenClawConfig } from "../../config/config.js";
+import { KEY_GUARD_OPENAI_HOST } from "../../infra/key-guard.js";
 import { log } from "./logger.js";
 
 const OPENROUTER_APP_HEADERS: Record<string, string> = {
@@ -117,7 +118,7 @@ function isDirectOpenAIBaseUrl(baseUrl: unknown): boolean {
 
   try {
     const host = new URL(baseUrl).hostname.toLowerCase();
-    return host === "api.openai.com" || host === "chatgpt.com";
+    return host === "api.openai.com" || host === "chatgpt.com" || host === KEY_GUARD_OPENAI_HOST;
   } catch {
     const normalized = baseUrl.toLowerCase();
     return normalized.includes("api.openai.com") || normalized.includes("chatgpt.com");

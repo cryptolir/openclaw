@@ -84,7 +84,12 @@ def request_images(
     output_format: str = "",
     style: str = "",
 ) -> dict:
-    url = "https://api.openai.com/v1/images/generations"
+    # Guarded Agent (AgentGlob key guard): a fixed address, never one from a variable.
+    url = (
+        "http://openai.key-guard:8787/openai/images/generations"
+        if os.environ.get("KEY_GUARD") == "1"
+        else "https://api.openai.com/v1/images/generations"
+    )
     args = {
         "model": model,
         "prompt": prompt,

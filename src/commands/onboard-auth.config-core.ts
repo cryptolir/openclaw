@@ -22,12 +22,12 @@ import {
 } from "../agents/together-models.js";
 import {
   buildVeniceModelDefinition,
-  VENICE_BASE_URL,
   VENICE_DEFAULT_MODEL_REF,
   VENICE_MODEL_CATALOG,
 } from "../agents/venice-models.js";
 import type { OpenClawConfig } from "../config/config.js";
 import type { ModelApi } from "../config/types.models.js";
+import { OWN_BASE_URLS } from "../infra/key-guard.js";
 import {
   HUGGINGFACE_DEFAULT_MODEL_REF,
   OPENROUTER_DEFAULT_MODEL_REF,
@@ -304,7 +304,8 @@ export function applyVeniceProviderConfig(cfg: OpenClawConfig): OpenClawConfig {
     agentModels: models,
     providerId: "venice",
     api: "openai-completions",
-    baseUrl: VENICE_BASE_URL,
+    // The provider's own address, also behind the key guard: this goes into the settings file.
+    baseUrl: OWN_BASE_URLS.venice,
     catalogModels: veniceModels,
   });
 }

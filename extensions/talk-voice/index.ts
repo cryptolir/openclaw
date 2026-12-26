@@ -23,8 +23,15 @@ function isLikelyVoiceId(value: string): boolean {
   return /^[a-zA-Z0-9_-]+$/.test(v);
 }
 
+// Guarded Agent (AgentGlob key guard): fixed address, the same as src/infra/key-guard.ts.
+function elevenLabsBaseUrl(): string {
+  return process.env.KEY_GUARD === "1"
+    ? "http://elevenlabs.key-guard:8787/elevenlabs"
+    : "https://api.elevenlabs.io";
+}
+
 async function listVoices(apiKey: string): Promise<ElevenLabsVoice[]> {
-  const res = await fetch("https://api.elevenlabs.io/v1/voices", {
+  const res = await fetch(`${elevenLabsBaseUrl()}/v1/voices`, {
     headers: {
       "xi-api-key": apiKey,
     },

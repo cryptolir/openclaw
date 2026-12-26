@@ -1,6 +1,8 @@
 import type { ModelDefinitionConfig } from "../config/types.js";
+import { withKeyGuard } from "../infra/key-guard.js";
 
-export const VENICE_BASE_URL = "https://api.venice.ai/api/v1";
+// Read once at load: compose sets KEY_GUARD when the container is made.
+export const VENICE_BASE_URL = withKeyGuard("venice", "https://api.venice.ai/api/v1");
 export const VENICE_DEFAULT_MODEL_ID = "qwen3-5-9b";
 export const VENICE_DEFAULT_MODEL_REF = `venice/${VENICE_DEFAULT_MODEL_ID}`;
 

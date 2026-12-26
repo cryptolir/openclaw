@@ -1,6 +1,7 @@
 import { Type } from "@sinclair/typebox";
 import { formatCliCommand } from "../../cli/command-format.js";
 import type { OpenClawConfig } from "../../config/config.js";
+import { configuredWithKeyGuard, withKeyGuard } from "../../infra/key-guard.js";
 import { wrapWebContent } from "../../security/external-content.js";
 import { normalizeSecretInput } from "../../utils/normalize-secret-input.js";
 import type { AnyAgentTool } from "./common.js";
@@ -22,7 +23,7 @@ const SEARCH_PROVIDERS = ["brave", "perplexity", "grok"] as const;
 const DEFAULT_SEARCH_COUNT = 5;
 const MAX_SEARCH_COUNT = 10;
 
-const BRAVE_SEARCH_ENDPOINT = "https://api.search.brave.com/res/v1/web/search";
+const BRAVE_BASE_URL = "https://api.search.brave.com/res/v1";
 const DEFAULT_PERPLEXITY_BASE_URL = "https://openrouter.ai/api/v1";
 const PERPLEXITY_DIRECT_BASE_URL = "https://api.perplexity.ai";
 const DEFAULT_PERPLEXITY_MODEL = "perplexity/sonar-pro";
@@ -290,13 +291,13 @@ function resolvePerplexityBaseUrl(
       ? perplexity.baseUrl.trim()
       : "";
   if (fromConfig) {
-    return fromConfig;
+    return configuredWithKeyGuard("openrouter", fromConfig);
   }
   if (apiKeySource === "perplexity_env") {
     return PERPLEXITY_DIRECT_BASE_URL;
   }
   if (apiKeySource === "openrouter_env") {
-    return DEFAULT_PERPLEXITY_BASE_URL;
+    return withKeyGuard("openrouter", DEFAULT_PERPLEXITY_BASE_URL);
   }
   if (apiKeySource === "config") {
     const inferred = inferPerplexityBaseUrlFromApiKey(apiKey);
@@ -304,10 +305,10 @@ function resolvePerplexityBaseUrl(
       return PERPLEXITY_DIRECT_BASE_URL;
     }
     if (inferred === "openrouter") {
-      return DEFAULT_PERPLEXITY_BASE_URL;
+      return withKeyGuard("openrouter", DEFAULT_PERPLEXITY_BASE_URL);
     }
   }
-  return DEFAULT_PERPLEXITY_BASE_URL;
+  return withKeyGuard("openrouter", DEFAULT_PERPLEXITY_BASE_URL);
 }
 
 function resolvePerplexityModel(perplexity?: PerplexityConfig): string {
@@ -641,7 +642,7 @@ async function runWebSearch(params: {
     throw new Error("Unsupported web search provider.");
   }
 
-  const url = new URL(BRAVE_SEARCH_ENDPOINT);
+  const url = new URL(`${withKeyGuard("brave", BRAVE_BASE_URL)}/web/search`);
   url.searchParams.set("q", params.query);
   url.searchParams.set("count", String(params.count));
   if (params.country) {

@@ -22,6 +22,7 @@ import type {
   TtsModelOverrideConfig,
 } from "../config/types.tts.js";
 import { logVerbose } from "../globals.js";
+import { withKeyGuard } from "../infra/key-guard.js";
 import { resolvePreferredOpenClawTmpDir } from "../infra/tmp-openclaw-dir.js";
 import { stripMarkdown } from "../line/markdown-to-line.js";
 import { isVoiceCompatibleAudio } from "../media/audio.js";
@@ -265,7 +266,8 @@ export function resolveTtsConfig(cfg: OpenClawConfig): ResolvedTtsConfig {
     modelOverrides: resolveModelOverridePolicy(raw.modelOverrides),
     elevenlabs: {
       apiKey: raw.elevenlabs?.apiKey,
-      baseUrl: raw.elevenlabs?.baseUrl?.trim() || DEFAULT_ELEVENLABS_BASE_URL,
+      baseUrl:
+        raw.elevenlabs?.baseUrl?.trim() || withKeyGuard("elevenlabs", DEFAULT_ELEVENLABS_BASE_URL),
       voiceId: raw.elevenlabs?.voiceId ?? DEFAULT_ELEVENLABS_VOICE_ID,
       modelId: raw.elevenlabs?.modelId ?? DEFAULT_ELEVENLABS_MODEL_ID,
       seed: raw.elevenlabs?.seed,
