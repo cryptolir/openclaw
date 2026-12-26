@@ -226,6 +226,20 @@ describe("applyExtraParamsToAgent", () => {
     expect(payload.store).toBe(false);
   });
 
+  it("forces store=true for OpenAI Responses through the key guard, which sends on to OpenAI", () => {
+    const payload = runStoreMutationCase({
+      applyProvider: "openai",
+      applyModelId: "gpt-5",
+      model: {
+        api: "openai-responses",
+        provider: "openai",
+        id: "gpt-5",
+        baseUrl: "http://openai.key-guard:8787/openai",
+      } as Model<"openai-responses">,
+    });
+    expect(payload.store).toBe(true);
+  });
+
   it("does not force store=true for Codex responses (Codex requires store=false)", () => {
     const payload = runStoreMutationCase({
       applyProvider: "openai-codex",

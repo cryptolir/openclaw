@@ -1,0 +1,32 @@
+/**
+ * Key guard (AgentGlob). On a guarded Agent the container holds only stand-in keys, and the
+ * shared AI providers are reached through a guard on the same server that puts in the real key.
+ *
+ * `KEY_GUARD=1` is the only switch. The addresses are fixed here on purpose: they must never come
+ * from a variable or a settings file, because the model can write both and could then point a key
+ * at its own server. Anything but exactly "1" means off, and off changes nothing.
+ */
+const KEY_GUARD_BASE_URLS = {
+  venice: "http://venice.key-guard:8787/venice",
+  openrouter: "http://openrouter.key-guard:8787/openrouter",
+  openai: "http://openai.key-guard:8787/openai",
+  brave: "http://brave.key-guard:8787/brave",
+  elevenlabs: "http://elevenlabs.key-guard:8787/elevenlabs",
+} as const;
+
+export type KeyGuardProvider = keyof typeof KEY_GUARD_BASE_URLS;
+
+export const KEY_GUARD_OPENAI_HOST = "openai.key-guard";
+
+export function isKeyGuardOn(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.KEY_GUARD === "1";
+}
+
+/** The guard's address for this provider on a guarded Agent, else the provider's own address. */
+export function withKeyGuard(
+  provider: KeyGuardProvider,
+  ownBaseUrl: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return isKeyGuardOn(env) ? KEY_GUARD_BASE_URLS[provider] : ownBaseUrl;
+}

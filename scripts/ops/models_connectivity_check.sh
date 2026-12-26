@@ -62,6 +62,8 @@ import json
 try: print(json.load(open('${AGENTS_DIR}/${KEY_AGENT}/openclaw.json'))['models']['providers']['$2']['apiKey'])
 except Exception: pass" 2>/dev/null)
   fi
+  # Behind the key guard the donor holds a stand-in: read the server's own copy instead.
+  case "$v" in agkg_*) v=$(cat "/root/.openclaw/key-guard/keys/shared-${2:-none}" 2>/dev/null) ;; esac
   printf '%s' "$v"
 }
 

@@ -1,3 +1,4 @@
+import { withKeyGuard } from "../infra/key-guard.js";
 import { resolveRemoteEmbeddingBearerClient } from "./embeddings-remote-client.js";
 import { fetchRemoteEmbeddingVectors } from "./embeddings-remote-fetch.js";
 import type { EmbeddingProvider, EmbeddingProviderOptions } from "./embeddings.js";
@@ -66,7 +67,7 @@ export async function resolveOpenAiEmbeddingClient(
   const { baseUrl, headers } = await resolveRemoteEmbeddingBearerClient({
     provider: "openai",
     options,
-    defaultBaseUrl: DEFAULT_OPENAI_BASE_URL,
+    defaultBaseUrl: withKeyGuard("openai", DEFAULT_OPENAI_BASE_URL),
   });
   const model = normalizeOpenAiModel(options.model);
   return { baseUrl, headers, model };
