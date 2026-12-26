@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { applyScriptEnv } from "../agents/bash-tools.exec-script-env.js";
+import { ensureOpenClawModelsJson } from "../agents/models-config.js";
 import { createWebSearchTool } from "../agents/tools/web-search.js";
 import { shouldSkipVeniceForLowBalance } from "../agents/venice-balance.js";
 import { createConfigIO } from "../config/config.js";
@@ -82,8 +84,44 @@ describe("callers follow the guard", () => {
     expect((await resolveOpenAiEmbeddingClient(options)).baseUrl).toBe(
       "http://openai.key-guard:8787/openai",
     );
+    const named = { ...options, remote: { apiKey: "k", baseUrl: "https://api.openai.com/v1" } };
+    expect((await resolveOpenAiEmbeddingClient(named)).baseUrl).toBe(
+      "http://openai.key-guard:8787/openai",
+    );
     const own = { ...options, remote: { apiKey: "k", baseUrl: "https://own.example/v1" } };
     expect((await resolveOpenAiEmbeddingClient(own)).baseUrl).toBe("https://own.example/v1");
+  });
+
+  it.each([
+    ["", undefined, "https://openrouter.ai/api/v1/chat/completions"],
+    ["1", undefined, "http://openrouter.key-guard:8787/openrouter/chat/completions"],
+    [
+      "1",
+      "https://openrouter.ai/api/v1",
+      "http://openrouter.key-guard:8787/openrouter/chat/completions",
+    ],
+  ])("Perplexity search through OpenRouter, KEY_GUARD=%j", async (value, baseUrl, expected) => {
+    vi.stubEnv("KEY_GUARD", value);
+    vi.stubEnv("PERPLEXITY_API_KEY", "");
+    vi.stubEnv("OPENROUTER_API_KEY", "agkg_test");
+    const fetchMock = vi.fn(async (_url: string) => Response.json({ choices: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const tool = createWebSearchTool({
+      config: {
+        tools: {
+          web: { search: { provider: "perplexity", perplexity: baseUrl ? { baseUrl } : {} } },
+        },
+      },
+      sandboxed: true,
+    });
+    await tool?.execute?.("call", { query: `perplexity ${value}${baseUrl ?? ""}` });
+    expect(fetchMock.mock.calls[0][0]).toBe(expected);
+  });
+
+  it("a skill script that gets only its declared variables still sees the switch", () => {
+    const env = { KEY_GUARD: "1", OTHER: "x" };
+    applyScriptEnv({ mode: "declared", env, resolvedPaths: [] });
+    expect(env).toEqual({ KEY_GUARD: "1" });
   });
 
   it("audio to text reaches the guard's private address", async () => {
@@ -162,6 +200,22 @@ describe("the settings file", () => {
     }
   });
 
+  it("leaves no address of the guard in models.json after it is turned off", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "key-guard-"));
+    const cfg = { models: { providers: { venice } } };
+    const file = () => readFileSync(join(dir, "models.json"), "utf8");
+    try {
+      await ensureOpenClawModelsJson(applyKeyGuardDefaults(cfg, {}), dir);
+      const before = file();
+      await ensureOpenClawModelsJson(applyKeyGuardDefaults(cfg, { KEY_GUARD: "1" }), dir);
+      expect(file()).toContain("http://openai.key-guard:8787/openai");
+      await ensureOpenClawModelsJson(applyKeyGuardDefaults(cfg, {}), dir);
+      expect(file()).toBe(before);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("Venice is not skipped for a balance the guard does not show", async () => {
     vi.stubEnv("KEY_GUARD", "1");
     vi.stubEnv("VENICE_API_KEY", "agkg_test");
@@ -215,6 +269,19 @@ describe("every place that knows a shared provider's address is listed", () => {
       .split("\n")
       .filter((file) => !/test|\.md$/.test(file));
     expect(found.toSorted()).toEqual([...FOLLOWS_GUARD, ...Object.keys(OTHER)].toSorted());
+  });
+
+  it("the OpenAI library's own address is not used behind the guard", () => {
+    // `new OpenAI({ apiKey })` names no address, so the list above can't see it.
+    const found = execFileSync("git", ["grep", "-lE", "new OpenAI\\(", "--", "src", "extensions"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    })
+      .trim()
+      .split("\n")
+      .filter((file) => !/test/.test(file));
+    expect(found).toEqual(["extensions/memory-lancedb/index.ts"]);
+    expect(read(found[0])).toContain('baseURL: "http://openai.key-guard:8787/openai"');
   });
 
   it.each(FOLLOWS_GUARD)("%s follows KEY_GUARD with a fixed address", (file) => {

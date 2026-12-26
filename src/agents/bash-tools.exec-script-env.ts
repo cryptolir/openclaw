@@ -22,6 +22,8 @@ export const ALWAYS_PASSED_ENV: readonly string[] = [
   "TMPDIR",
   "NODE_ENV",
   "OPENCLAW_SESSION_KEY",
+  // Says that the keys are stand-ins: without it a skill would send one to the provider itself.
+  "KEY_GUARD",
   ...OUTREACH_IDENTITY_VARS,
 ];
 

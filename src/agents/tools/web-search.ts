@@ -1,7 +1,7 @@
 import { Type } from "@sinclair/typebox";
 import { formatCliCommand } from "../../cli/command-format.js";
 import type { OpenClawConfig } from "../../config/config.js";
-import { withKeyGuard } from "../../infra/key-guard.js";
+import { configuredWithKeyGuard, withKeyGuard } from "../../infra/key-guard.js";
 import { wrapWebContent } from "../../security/external-content.js";
 import { normalizeSecretInput } from "../../utils/normalize-secret-input.js";
 import type { AnyAgentTool } from "./common.js";
@@ -291,13 +291,13 @@ function resolvePerplexityBaseUrl(
       ? perplexity.baseUrl.trim()
       : "";
   if (fromConfig) {
-    return fromConfig;
+    return configuredWithKeyGuard("openrouter", fromConfig);
   }
   if (apiKeySource === "perplexity_env") {
     return PERPLEXITY_DIRECT_BASE_URL;
   }
   if (apiKeySource === "openrouter_env") {
-    return DEFAULT_PERPLEXITY_BASE_URL;
+    return withKeyGuard("openrouter", DEFAULT_PERPLEXITY_BASE_URL);
   }
   if (apiKeySource === "config") {
     const inferred = inferPerplexityBaseUrlFromApiKey(apiKey);
@@ -305,10 +305,10 @@ function resolvePerplexityBaseUrl(
       return PERPLEXITY_DIRECT_BASE_URL;
     }
     if (inferred === "openrouter") {
-      return DEFAULT_PERPLEXITY_BASE_URL;
+      return withKeyGuard("openrouter", DEFAULT_PERPLEXITY_BASE_URL);
     }
   }
-  return DEFAULT_PERPLEXITY_BASE_URL;
+  return withKeyGuard("openrouter", DEFAULT_PERPLEXITY_BASE_URL);
 }
 
 function resolvePerplexityModel(perplexity?: PerplexityConfig): string {

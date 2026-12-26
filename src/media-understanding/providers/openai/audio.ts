@@ -1,5 +1,5 @@
 import path from "node:path";
-import { isKeyGuardOn, withKeyGuard } from "../../../infra/key-guard.js";
+import { configuredWithKeyGuard, isKeyGuardOn, withKeyGuard } from "../../../infra/key-guard.js";
 import type { AudioTranscriptionRequest, AudioTranscriptionResult } from "../../types.js";
 import { assertOkOrThrowHttpError, fetchWithTimeoutGuarded, normalizeBaseUrl } from "../shared.js";
 
@@ -16,7 +16,7 @@ export async function transcribeOpenAiCompatibleAudio(
 ): Promise<AudioTranscriptionResult> {
   const fetchFn = params.fetchFn ?? fetch;
   const baseUrl = normalizeBaseUrl(
-    params.baseUrl,
+    params.baseUrl && configuredWithKeyGuard("openai", params.baseUrl),
     withKeyGuard("openai", DEFAULT_OPENAI_AUDIO_BASE_URL),
   );
   // No address given + key guard on = the guard, which sits on a private address of this server.
