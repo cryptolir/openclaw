@@ -126,10 +126,12 @@ deploy_server() {
 
   # Step 2c: Does this image know the key guard? An Agent behind the guard holds only stand-in keys, so on an
   # image that does not know it every AI call would fail. No clear answer counts as "no". Only grep runs.
+  # --init: without it grep is process 1 and ignores the time limit.
   local knows_guard=no
-  if ssh "$server" "timeout 60 docker run --rm --pull never --network none --cap-drop ALL --entrypoint grep ${IMAGE} -rqsF venice.key-guard:8787 /app/dist"; then
+  if ssh "$server" "N=key-guard-look-\$\$; timeout -k 10 60 docker run --rm --init --name \$N --pull never --network none --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 32 --entrypoint grep ${IMAGE} -rqsF venice.key-guard:8787 /app/dist < /dev/null; RC=\$?; docker rm -f \$N >/dev/null 2>&1; exit \$RC"; then
     knows_guard=yes
   fi
+  echo "  Image knows the key guard: ${knows_guard}"
 
   # Step 3: Discover agents (only directories that contain a docker.env)
   echo ""
@@ -150,8 +152,13 @@ deploy_server() {
       local guard
       guard=$(ssh "$server" "[ -e '${KEY_GUARD_DIR}/agents/${agent}.env' ] && echo guarded || echo none" || echo unknown)
       if [[ "$guard" != none ]]; then
-        echo "  SKIPPED: ${agent} is behind the key guard and ${TAG} does not know it. Turn the Key guard off first." >&2
+        if [[ "$guard" == guarded ]]; then
+          echo "  SKIPPED: ${agent} is behind the key guard and ${TAG} does not know it. Turn the Key guard off first." >&2
+        else
+          echo "  SKIPPED: could not check if ${agent} is behind the key guard." >&2
+        fi
         skipped=$((skipped + 1))
+        TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
         continue
       fi
     fi
@@ -224,13 +231,18 @@ echo "  Targets: ${SERVERS[*]}"
 echo "======================================================"
 
 OVERALL_FAIL=0
+TOTAL_SKIPPED=0
 for server in "${SERVERS[@]}"; do
   deploy_server "$server" || OVERALL_FAIL=1
 done
 
 echo ""
 if [[ $OVERALL_FAIL -eq 0 ]]; then
-  echo "All deployments succeeded."
+  if [[ $TOTAL_SKIPPED -gt 0 ]]; then
+    echo "Done, but ${TOTAL_SKIPPED} Agent(s) were skipped and keep their version. See SKIPPED above."
+  else
+    echo "All deployments succeeded."
+  fi
 else
   echo "Some deployments had failures. Check output above." >&2
   exit 1

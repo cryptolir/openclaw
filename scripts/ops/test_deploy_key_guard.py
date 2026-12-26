@@ -6,8 +6,8 @@ OLD = "OPENCLAW_IMAGE=old\n"
 
 
 class DeployKeyGuard(unittest.TestCase):
-    def roll(self, look):
-        """look: the exit code of the look into the image. Answers (output, exit code, {agent: docker.env})."""
+    def roll(self, look, ask="true"):
+        """look: the exit code of the look into the image. ask: runs before ssh asks if an Agent is guarded. Answers (output, exit code, {agent: docker.env})."""
         with tempfile.TemporaryDirectory() as d:
             root = pathlib.Path(d)
             for a in ("free", "guarded"):
@@ -26,8 +26,8 @@ class DeployKeyGuard(unittest.TestCase):
             (ops / "prune-gateway-images.sh").write_text("true\n")
             fakes = {
                 # `ssh <server> <command…>`: run it here.
-                "ssh": 'shift; if [ $# = 1 ]; then exec bash -c "$1"; else exec "$@"; fi',
-                "docker": f'case "$1" in run) exit {look};; inspect) echo running;; esac',
+                "ssh": f'shift; [[ "$1" != *"echo guarded"* ]] || {ask} || exit 255; if [ $# = 1 ]; then exec bash -c "$1"; else exec "$@"; fi',
+                "docker": f'echo "$@" >> {root}/calls; case "$1" in run) exit {look};; inspect) echo running;; esac',
                 "sleep": "exit 0",
             }
             for name, body in fakes.items():
@@ -35,6 +35,7 @@ class DeployKeyGuard(unittest.TestCase):
                 (bin_ / name).chmod(0o755)
             r = subprocess.run(["bash", str(ops / "deploy.sh"), "v1", "1stclaw"], capture_output=True, text=True,
                                env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"}, timeout=60)
+            self.calls = (root / "calls").read_text()
             return r.stdout + r.stderr, r.returncode, {a: (root / "agents" / a / "docker.env").read_text() for a in ("free", "guarded")}
 
     def test_an_image_that_knows_the_guard_goes_to_every_agent(self):
@@ -42,6 +43,10 @@ class DeployKeyGuard(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("2 rolled, 0 failed, 0 skipped", out)
         self.assertNotIn(OLD, env.values())
+        self.assertIn("All deployments succeeded", out)
+        look = next(c for c in self.calls.splitlines() if c.startswith("run "))
+        self.assertRegex(look, r"--init --name (key-guard-look-\d+) --pull never --network none .*--entrypoint grep \S+:v1 -rqsF venice\.key-guard:8787 /app/dist$")
+        self.assertRegex(self.calls, r"(?m)^rm -f key-guard-look-\d+$")
 
     def test_a_guarded_agent_is_skipped_and_the_roll_goes_on(self):
         for look in (1, 2, 124):  # not there, no answer, too slow
@@ -51,6 +56,13 @@ class DeployKeyGuard(unittest.TestCase):
             self.assertIn("SKIPPED: guarded is behind the key guard", out)
             self.assertEqual(env["guarded"], OLD)
             self.assertNotEqual(env["free"], OLD)
+            self.assertNotIn("All deployments succeeded", out)
+
+    def test_an_unanswered_question_skips_and_says_so(self):
+        out, code, env = self.roll(1, ask="false")
+        self.assertEqual((code, set(env.values())), (0, {OLD}), out)
+        self.assertIn("could not check if free is behind", out)
+        self.assertNotIn("free is behind the key guard and", out)
 
 
 if __name__ == "__main__":
