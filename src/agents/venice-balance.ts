@@ -1,5 +1,6 @@
 import type { OpenClawConfig } from "../config/config.js";
 import { resolveFetch } from "../infra/fetch.js";
+import { isKeyGuardOn } from "../infra/key-guard.js";
 import { normalizeOptionalSecretInput } from "../utils/normalize-secret-input.js";
 import {
   ensureAuthProfileStore,
@@ -177,7 +178,8 @@ export async function shouldSkipVeniceForLowBalance(params: {
     params.thresholdUsd ??
     params.cfg?.auth?.cooldowns?.veniceMinUsdBalance ??
     VENICE_LOW_BALANCE_DEFAULT_USD;
-  if (!Number.isFinite(thresholdUsd) || thresholdUsd <= 0) {
+  // Behind the key guard the balance call is not allowed, and "unknown" would skip every Venice model.
+  if (isKeyGuardOn() || !Number.isFinite(thresholdUsd) || thresholdUsd <= 0) {
     return {
       skip: false,
       thresholdUsd,

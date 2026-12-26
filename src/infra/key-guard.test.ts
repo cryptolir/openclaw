@@ -1,8 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWebSearchTool } from "../agents/tools/web-search.js";
+import { shouldSkipVeniceForLowBalance } from "../agents/venice-balance.js";
+import { createConfigIO } from "../config/config.js";
+import { applyKeyGuardDefaults } from "../config/defaults.js";
 import { transcribeOpenAiCompatibleAudio } from "../media-understanding/providers/openai/audio.js";
 import { resolveOpenAiEmbeddingClient } from "../memory/embeddings-openai.js";
 import { KEY_GUARD_OPENAI_HOST, withKeyGuard } from "./key-guard.js";
@@ -110,6 +114,63 @@ describe("callers follow the guard", () => {
   });
 });
 
+describe("the settings file", () => {
+  const venice = { baseUrl: "https://api.venice.ai/api/v1/", models: [] };
+
+  it("stays as it is with the guard off", () => {
+    const cfg = { models: { providers: { venice } } };
+    expect(applyKeyGuardDefaults(cfg, {})).toBe(cfg);
+  });
+
+  it("has its providers' own addresses replaced, and a custom address kept", () => {
+    const cfg = {
+      models: {
+        providers: { venice, openrouter: { baseUrl: "https://own.example/v1", models: [] } },
+      },
+      messages: { tts: { elevenlabs: { baseUrl: "https://api.elevenlabs.io" } } },
+    };
+    const next = applyKeyGuardDefaults(cfg, { KEY_GUARD: "1" });
+    expect(next.models?.providers?.venice?.baseUrl).toBe("http://venice.key-guard:8787/venice");
+    expect(next.models?.providers?.openrouter?.baseUrl).toBe("https://own.example/v1");
+    // No entry in the file: the built-in OpenAI models must not go around the guard.
+    expect(next.models?.providers?.openai).toEqual({
+      baseUrl: "http://openai.key-guard:8787/openai",
+      models: [],
+    });
+    expect(next.messages?.tts?.elevenlabs?.baseUrl).toBe(
+      "http://elevenlabs.key-guard:8787/elevenlabs",
+    );
+    expect(cfg.models.providers.venice).toBe(venice);
+  });
+
+  it("is never written with the guard's address, so turning the guard off needs no change", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "key-guard-"));
+    const configPath = join(dir, "openclaw.json");
+    writeFileSync(configPath, JSON.stringify({ models: { providers: { venice } } }));
+    vi.stubEnv("KEY_GUARD", "1");
+    try {
+      const io = createConfigIO({ configPath, env: { KEY_GUARD: "1" }, homedir: () => dir });
+      const cfg = io.loadConfig();
+      expect(cfg.models?.providers?.venice?.baseUrl).toBe("http://venice.key-guard:8787/venice");
+      await io.writeConfigFile({ ...cfg, logging: { level: "info" } });
+      const saved = readFileSync(configPath, "utf8");
+      expect(saved).toContain('"level": "info"');
+      expect(saved).toContain("https://api.venice.ai/api/v1");
+      expect(saved).not.toContain("key-guard");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("Venice is not skipped for a balance the guard does not show", async () => {
+    vi.stubEnv("KEY_GUARD", "1");
+    vi.stubEnv("VENICE_API_KEY", "agkg_test");
+    const fetchImpl = vi.fn();
+    expect((await shouldSkipVeniceForLowBalance({ fetchImpl })).skip).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
 describe("every place that knows a shared provider's address is listed", () => {
   // A new file here reaches a provider directly. On a guarded Agent its key is a stand-in, so it
   // must follow the guard (KEY_GUARD) before it is added.
@@ -129,6 +190,7 @@ describe("every place that knows a shared provider's address is listed", () => {
   const OTHER = {
     "extensions/voice-call/src/providers/stt-openai-realtime.ts":
       "live voice (WebSocket): not covered, such an Agent stays standard",
+    "src/infra/key-guard.ts": "the list itself",
     "src/agents/model-scan.ts": "`models scan` command, run by hand; fails with a stand-in",
     "src/agents/pi-embedded-runner/extra-params.ts": "compares the host name only",
     "src/config/schema.help.ts": "help text",

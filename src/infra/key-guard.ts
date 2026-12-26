@@ -22,6 +22,26 @@ export function isKeyGuardOn(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.KEY_GUARD === "1";
 }
 
+/** The addresses a settings file may name for a provider's own API. */
+const OWN_BASE_URLS: Record<"venice" | "openrouter" | "openai" | "elevenlabs", string> = {
+  venice: "https://api.venice.ai/api/v1",
+  openrouter: "https://openrouter.ai/api/v1",
+  openai: "https://api.openai.com/v1",
+  elevenlabs: "https://api.elevenlabs.io",
+};
+
+/** A configured address: the provider's own one becomes the guard's, any other address stays. */
+export function configuredWithKeyGuard(
+  provider: keyof typeof OWN_BASE_URLS,
+  configured: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const own = OWN_BASE_URLS[provider];
+  return configured.trim().replace(/\/+$/, "") === own
+    ? withKeyGuard(provider, own, env)
+    : configured;
+}
+
 /** The guard's address for this provider on a guarded Agent, else the provider's own address. */
 export function withKeyGuard(
   provider: KeyGuardProvider,
