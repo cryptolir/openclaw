@@ -125,9 +125,18 @@ fi
 #     10 days. Exit 3 = still too little room after pruning → SUBJECT.
 PRUNE_REPORT=""
 DISK_ALERTS=""
-for H in 89.167.70.46 5.161.84.219 2.31.40.68; do
+# The servers that run Agents, as `<name> <ip>`, plus today's Private servers. The name keeps a Private server's
+# host key apart: Hetzner gives a removed server's address to the next one.
+AGENT_HOSTS="$(printf '%s %s\n' 89.167.70.46 89.167.70.46 5.161.84.219 5.161.84.219 2.31.40.68 2.31.40.68)"
+PRIVATE="$(python3 "$REPO/scripts/ops/private_servers.py")" \
+  || warn_sync "Hetzner could not be asked which Private servers exist — none was cleaned or scanned today"
+[[ -n "$PRIVATE" ]] && AGENT_HOSTS="$AGENT_HOSTS"$'\n'"$PRIVATE"
+host_ssh() { # <name> <ip> <command>, the script on stdin
+  ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o HostKeyAlias="$1" "root@$2" "$3"
+}
+while read -r H IP; do
   echo "── gateway-image prune: root@$H ──"
-  out="$(ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o BatchMode=yes "root@$H" 'bash -s -- 3' \
+  out="$(host_ssh "$H" "$IP" 'bash -s -- 3' \
     < "$REPO/scripts/ops/prune-gateway-images.sh" 2>&1)"
   rc=$?
   case "$rc" in
@@ -138,7 +147,7 @@ for H in 89.167.70.46 5.161.84.219 2.31.40.68; do
   esac
   echo "$out"
   PRUNE_REPORT="${PRUNE_REPORT}── $H ──"$'\n'"${out}"$'\n'
-done
+done <<< "$AGENT_HOSTS"
 
 # 2. Run the scan (writes the AUTOSCAN block) and capture the full report.
 REPORT="$(/bin/bash scripts/ops/agents_server_diagnostic.sh --bug-list "$BUG_LIST" all 2>&1)"
@@ -150,8 +159,8 @@ echo "$REPORT"
 #     stale patterns (*.bak, .archive-*) older than 7 days are touched;
 #     soul.md and status/ are deliberately left alone (soul.md seeds new
 #     agents' SOUL.md during provisioning).
-for H in 89.167.70.46 5.161.84.219 2.31.40.68; do
-  ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o BatchMode=yes "root@$H" '
+while read -r H IP; do
+  host_ssh "$H" "$IP" '
     cd /opt/openclaw 2>/dev/null || exit 0
     ARCHIVE="/root/openclaw-cruft-archive/$(date +%F)"
     FILES=$(find . -maxdepth 2 \( -name "*.bak" -o -name ".archive-*" \) -mtime +7 2>/dev/null)
@@ -160,8 +169,8 @@ for H in 89.167.70.46 5.161.84.219 2.31.40.68; do
     N=$(printf "%s\n" "$FILES" | wc -l)
     printf "%s\n" "$FILES" | xargs -I{} mv {} "$ARCHIVE/"
     echo "→ cruft-archive: moved $N item(s) to $ARCHIVE"
-  ' 2>/dev/null || echo "WARN: cruft-archive skipped for $H (ssh failed)"
-done
+  ' </dev/null 2>/dev/null || echo "WARN: cruft-archive skipped for $H (ssh failed)"
+done <<< "$AGENT_HOSTS"
 
 # 3. Commit + push the refreshed bug list in the dashboard repo (only if it
 #    actually changed, and only from main — see the step-1 guard).
