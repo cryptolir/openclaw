@@ -40,7 +40,10 @@ import subprocess
 import sys
 import urllib.request
 
+import private_servers
+
 # ponytail: same map as agents_server_diagnostic.sh host_ip(); one more host means one more line in both.
+# Private servers are added at run time (private_servers.py).
 HOSTS = {"eu": "89.167.70.46", "us": "5.161.84.219", "dev": "204.168.223.245", "team1": "2.31.40.68"}
 REGISTRY = "europe-west1-docker.pkg.dev/gold-verve-459312-e7/openclaw-gateway/gateway"
 SSH_KEY = os.environ.get("SSH_KEY", os.path.expanduser("~/.ssh/hetzner-openclaw"))
@@ -295,7 +298,7 @@ def survey_host(host: str, timeout: int = 150) -> Survey:
     try:
         r = subprocess.run(
             ["ssh", "-i", SSH_KEY, "-o", "ConnectTimeout=15", "-o", "BatchMode=yes",
-             "-o", "StrictHostKeyChecking=accept-new", f"root@{ip}", "bash -s"],
+             "-o", "StrictHostKeyChecking=accept-new", "-o", f"HostKeyAlias={host if host.startswith('ps-') else ip}", f"root@{ip}", "bash -s"],
             input=HOST_PROBE, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return Survey(host, error=f"timed out after {timeout}s")
@@ -887,7 +890,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--doc", required=True, help="docs/DEPENDENCIES.md, or - for stdin")
     ap.add_argument("--report", required=True)
     ap.add_argument("--issues", required=True)
-    ap.add_argument("--hosts", default="eu,us,dev,team1")
+    ap.add_argument("--hosts", default="", help="default: every server, Private ones included")
     ap.add_argument("--no-latest", action="store_true", help="skip the upstream lookups")
     ap.add_argument("--latest-cache", default="", help="JSON file keeping the weekly upstream answers")
     ap.add_argument("--today", default="", help="YYYY-MM-DD, for holds (default: today, UTC)")
@@ -909,7 +912,11 @@ def main(argv: list[str] | None = None) -> int:
         write(a.report, f"Version check — {today}: NOT RUN, {e}\n")
         return 0
 
-    hosts = [h for h in a.hosts.split(",") if h in HOSTS]
+    try:
+        HOSTS.update(private_servers.private_servers())
+    except Exception as e:  # the 06:00 scan reports it as an issue; here the other servers go on
+        print(f"Private servers not listed: {type(e).__name__}", file=sys.stderr)
+    hosts = [h for h in a.hosts.split(",") if h in HOSTS] if a.hosts else list(HOSTS)
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(hosts) + 2) as ex:
         surveys_f = [ex.submit(survey_host, h) for h in hosts]
         stable_f = ex.submit(probe_stable_image, pins["gateway-image"].target) if "gateway-image" in pins else None

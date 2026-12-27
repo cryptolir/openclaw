@@ -42,7 +42,7 @@
 #
 # Usage:
 #   ./agents_server_diagnostic.sh [options] [host ...]
-#     host            one or more of: eu  us  dev  team1  all  (default: all)
+#     host            one or more of: eu  us  dev  team1  ps-<id>  all  (default: all)
 #
 #   --bug-list PATH   path to bug_list.md   (default: $DASH_REPO/docs/ops/bug_list.md)
 #   --no-write        print the report only; do not touch bug_list.md
@@ -56,13 +56,19 @@ set -uo pipefail
 
 # ── Fleet definition (functions, not assoc arrays → bash 3.2 / macOS safe) ────
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/hetzner-openclaw}"
-host_ip()    { case "$1" in eu) echo "89.167.70.46";; us) echo "5.161.84.219";; dev) echo "204.168.223.245";; team1) echo "2.31.40.68";; *) echo "";; esac; }
-host_label() { case "$1" in eu) echo "1stClaw/EU";; us) echo "2ndClaw/US";; dev) echo "DevAgents/Dev";; team1) echo "team-1/Team";; *) echo "$1";; esac; }
+host_ip()    { case "$1" in eu) echo "89.167.70.46";; us) echo "5.161.84.219";; dev) echo "204.168.223.245";; team1) echo "2.31.40.68";; ps-*) awk -v h="$1" '$1==h{print $2}' <<< "$PRIVATE";; *) echo "";; esac; }
+host_label() { case "$1" in eu) echo "1stClaw/EU";; us) echo "2ndClaw/US";; dev) echo "DevAgents/Dev";; team1) echo "team-1/Team";; ps-*) echo "Private server $1";; *) echo "$1";; esac; }
 # dev = DevAgents, a platform-only deploy target since dashboard #480 (2026-09-02).
 # The probe runs on DevAgents itself for that host — over ssh like the others,
 # so one code path serves all three. Same SSH_KEY; it is authorized there.
 # team1 = the first Deploy a Team server (Hetzner CPX32, Germany), added 2026-10-15.
 ALL_HOSTS="eu us dev team1"
+# ps-… = Private servers, one customer's own (private_servers.py). They come and go, so they are asked for, not listed here.
+PRIVATE_OK=1
+PRIVATE="$(python3 "$(dirname "${BASH_SOURCE[0]}")/private_servers.py" 2>/dev/null)" || PRIVATE_OK=0
+ALL_HOSTS="$ALL_HOSTS$(awk 'NF{printf " %s", $1}' <<< "$PRIVATE")"
+# A Private server's host key is kept under its id: Hetzner gives a removed server's address to the next one.
+host_key_name() { case "$1" in ps-*) echo "$1";; *) host_ip "$1";; esac; }
 
 # ── Thresholds (tune here) ───────────────────────────────────────────────────
 # Disk is judged in GB FREE, not % used: what breaks is the next gateway image
@@ -119,7 +125,7 @@ while [[ $# -gt 0 ]]; do
     --no-write) WRITE=0; shift ;;
     --since)    LOG_SINCE="$2"; shift 2 ;;
     -h|--help)  sed -n '2,49p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    eu|us|dev|team1)  SELECT="$SELECT $1"; shift ;;
+    eu|us|dev|team1|ps-*)  SELECT="$SELECT $1"; shift ;;
     all)        SELECT="$ALL_HOSTS"; shift ;;
     *) echo "ERROR: unknown arg '$1' (try --help)" >&2; exit 2 ;;
   esac
@@ -132,7 +138,7 @@ done
 #   ISSUE|<P0|P1|P2|P3>|<host>|<agent|->|<title>|<detail>
 remote_probe() {
   local name="$1" ip="$2"
-  ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+  ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o HostKeyAlias="$(host_key_name "$name")" \
       "root@${ip}" \
       "HOST_NAME='${name}' LOG_SINCE='${LOG_SINCE}' DISK_FREE_WARN_GB='${DISK_FREE_WARN_GB}' DISK_FREE_CRIT_GB='${DISK_FREE_CRIT_GB}' MEM_AVAIL_WARN='${MEM_AVAIL_WARN}' SWAP_USED_WARN='${SWAP_USED_WARN}' SESSION_DIR_WARN_MB='${SESSION_DIR_WARN_MB}' WORKSPACE_DIR_WARN_MB='${WORKSPACE_DIR_WARN_MB}' ENV_FORWARD_IGNORE='${ENV_FORWARD_IGNORE}' bash -s" 2>/dev/null <<'REMOTE'
 set -uo pipefail
@@ -638,6 +644,8 @@ REMOTE
 TMP="$(mktemp "${TMPDIR:-/tmp}/agdiag.XXXXXX")"; FAILS="$(mktemp "${TMPDIR:-/tmp}/agfails.XXXXXX")"; trap 'rm -f "$TMP" "$FAILS"' EXIT
 echo "AgentGlob fleet diagnostic — $(date '+%Y-%m-%d %H:%M:%S %Z')"
 echo "Hosts:$SELECT    log-window: ${LOG_SINCE}"
+[[ "$PRIVATE_OK" = 1 ]] \
+  || echo "ISSUE|P1|private|-|Private servers not checked|Hetzner could not be asked which Private servers exist, so none was scanned. Check the token on DevAgents (private_servers.py)." >>"$TMP"
 for h in $SELECT; do
   ip="$(host_ip "$h")"
   if [[ -z "$ip" ]]; then echo "ISSUE|P0|$h|-|Unknown host|No IP mapping for '$h'." >>"$TMP"; continue; fi
@@ -651,7 +659,7 @@ for h in $SELECT; do
     grep -q "^METRIC|$h|reachable|" <<< "$out" \
       || echo "ISSUE|P0|$h|-|Scan stopped part-way|The probe on this host ended before its last line, so the checks after that point did NOT run and their silence means nothing. Run the probe by hand with its errors shown to see why." >>"$TMP"
     # Failed model calls in the last 24 h: an Agent whose provider refuses it still looks healthy above.
-    fails="$(ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "root@${ip}" \
+    fails="$(ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o HostKeyAlias="$(host_key_name "$h")" "root@${ip}" \
       "HOST_NAME='${h}' timeout 300 python3 - collect" 2>/dev/null <"$SCRIPT_DIR/model_failures.py")"
     grep '^MODELFAIL' <<< "$fails" >>"$FAILS"
     grep -q "^MODELFAIL_END|$h$" <<< "$fails" \
