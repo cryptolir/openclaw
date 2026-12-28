@@ -20,4 +20,25 @@ describe("Dockerfile", () => {
     );
     expect(dockerfile).toContain("apt-get install -y --no-install-recommends xvfb");
   });
+
+  it("sets the owner of /app where files are written, never in a later step", async () => {
+    const dockerfile = await readFile(dockerfilePath, "utf8");
+    const steps = dockerfile
+      .replace(/^\s*#.*$/gm, "")
+      .replace(/\\\n/g, " ")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    for (const copy of steps.filter((step) => step.startsWith("COPY "))) {
+      expect(copy).toContain("--chown=node:node ");
+    }
+    for (const command of ["pnpm install", "pnpm build", "pnpm ui:build"]) {
+      const step = steps.find((line) => line.startsWith(`RUN ${command}`));
+      expect(step, command).toContain("chown");
+    }
+    // A step that only changes the owner stores every file a second time.
+    expect(steps.filter((step) => /^RUN\s+chown\b/.test(step))).toEqual([]);
+    expect(steps).toContain("USER node");
+  });
 });
