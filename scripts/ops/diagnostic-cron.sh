@@ -292,6 +292,31 @@ for i in d["issues"]:
   echo "→ whatsapp health: ${WHATSAPP_ALERTS:-ok}"
 fi
 
+# 4.7 Channel health. The dashboard looks at Telegram, WhatsApp, Slack and web chat
+#     of every running Agent (openclaw-dashboard /api/cron/channel-health, which
+#     also runs every 30 minutes and tells the Org's owners by itself). Only a
+#     channel found broken twice ("error") reaches the subject. 300s: it asks
+#     each Agent.
+CHANNEL_ALERTS=""
+CHANNEL_BROKEN=""
+if [[ -n "${CRON_SECRET:-}" ]]; then
+  CH_OUT="$(mktemp)"
+  CH_CODE="$(curl -sS --max-time 300 -o "$CH_OUT" -w '%{http_code}' \
+    -H "Authorization: Bearer $CRON_SECRET" "$DASH_URL/api/cron/channel-health" 2>/dev/null)" || CH_CODE=000
+  if [[ "$CH_CODE" == "200" ]]; then
+    CHANNEL_ALERTS="$(python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+for i in d["issues"]:
+    print(("✖ " if i.get("level")=="error" else "⚠ ")+i.get("message",""))' "$CH_OUT" 2>/dev/null \
+      || echo "✖ channel-health answered 200 with an unreadable body")"
+  else
+    CHANNEL_ALERTS="✖ channel-health check could not run (HTTP $CH_CODE) — channel status unknown"
+  fi
+  rm -f "$CH_OUT"
+  [[ "$CHANNEL_ALERTS" == *"✖"* ]] && CHANNEL_BROKEN=1
+  echo "→ channel health: ${CHANNEL_ALERTS:-ok}"
+fi
+
 # 5. Email the report. Subject carries the P0..P3 totals at a glance.
 COUNTS="$(printf '%s\n' "$REPORT" | grep -oE 'Totals:.*' | tail -1)"
 SUBJECT="[AgentGlob] Fleet diagnostic $(date +%F) — ${COUNTS:-scan complete}"
@@ -303,6 +328,7 @@ SUBJECT="[AgentGlob] Fleet diagnostic $(date +%F) — ${COUNTS:-scan complete}"
 [[ -n "$DISK_ALERTS" ]] && SUBJECT="⚠ DISK — next image pull will fail — $SUBJECT"
 [[ -n "$EMAIL_ALERTS" ]] && SUBJECT="⚠ EMAIL SERVICE (Resend) — $SUBJECT"
 [[ -n "$WHATSAPP_ALERTS" ]] && SUBJECT="⚠ WHATSAPP — $SUBJECT"
+[[ -n "$CHANNEL_BROKEN" ]] && SUBJECT="⚠ CHANNELS — $SUBJECT"
 # Tag first so agents can find every cron email by subject.
 SUBJECT="-cron*AG*- $SUBJECT"
 if command -v msmtp >/dev/null 2>&1; then
@@ -322,6 +348,9 @@ if command -v msmtp >/dev/null 2>&1; then
     fi
     if [[ -n "$WHATSAPP_ALERTS" ]]; then
       printf '═══════ ⚠ WHATSAPP ═══════\n%s\nCustomers may not be getting answers on WhatsApp. Steps: openclaw-dashboard docs/ops/whatsapp-router-runbook.md\n\n' "$WHATSAPP_ALERTS"
+    fi
+    if [[ -n "$CHANNEL_ALERTS" ]]; then
+      printf '═══════ CHANNELS (Telegram, WhatsApp, Slack, web chat) ═══════\n%s\n"✖" = found broken twice; the Org'"'"'s owners got an email. Details: Agent page, Overview, Channels.\n\n' "$CHANNEL_ALERTS"
     fi
     printf '%s\n\n' "$REPORT"
     printf '═══════ IMAGE PRUNE (ran before the scan) ═══════\n%s\n' "$PRUNE_REPORT"
