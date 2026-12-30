@@ -37,6 +37,7 @@ export {
   ensureProfileCleanExit,
   isProfileDecorated,
 } from "./chrome.profile-decoration.js";
+import { openshellBrowserArgs } from "./chrome.openshell.js";
 
 function exists(filePath: string) {
   try {
@@ -215,6 +216,7 @@ export async function launchOpenClawChrome(
     if (process.platform === "linux") {
       args.push("--disable-dev-shm-usage");
     }
+    args.push(...openshellBrowserArgs());
 
     // Stealth: hide navigator.webdriver from automation detection (#80)
     args.push("--disable-blink-features=AutomationControlled");

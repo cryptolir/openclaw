@@ -326,6 +326,15 @@ export async function deliverReplies(params: {
   return { delivered: hasDelivered };
 }
 
+/**
+ * AgentGlob: inside OpenShell the bot token is only a name that OpenShell swaps for the real one, and one name works at
+ * one place in a path. Files have the token at another place than calls, so there it goes by a second name.
+ */
+function fileToken(token: string): string {
+  const { TELEGRAM_BOT_TOKEN, TELEGRAM_FILE_TOKEN } = process.env;
+  return TELEGRAM_FILE_TOKEN && token === TELEGRAM_BOT_TOKEN ? TELEGRAM_FILE_TOKEN : token;
+}
+
 export async function resolveMedia(
   ctx: TelegramContext,
   maxBytes: number,
@@ -339,7 +348,7 @@ export async function resolveMedia(
 } | null> {
   const msg = ctx.message;
   const downloadAndSaveTelegramFile = async (filePath: string, fetchImpl: typeof fetch) => {
-    const url = `https://api.telegram.org/file/bot${token}/${filePath}`;
+    const url = `https://api.telegram.org/file/bot${fileToken(token)}/${filePath}`;
     const fetched = await fetchRemoteMedia({
       url,
       fetchImpl,

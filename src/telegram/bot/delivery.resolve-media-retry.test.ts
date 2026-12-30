@@ -123,6 +123,32 @@ describe("resolveMedia getFile retry", () => {
     },
   );
 
+  it("asks for a file with the second name of the token inside OpenShell, and only for that bot", async () => {
+    const urlFor = async (token: string) => {
+      const promise = resolveMedia(
+        makeCtx("voice", setupTransientGetFileRetry()),
+        MAX_MEDIA_BYTES,
+        token,
+      );
+      await flushRetryTimers();
+      await promise;
+      return fetchRemoteMedia.mock.calls.at(-1)?.[0].url as string;
+    };
+    expect(await urlFor(BOT_TOKEN)).toBe(
+      `https://api.telegram.org/file/bot${BOT_TOKEN}/voice/file_0.oga`,
+    );
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", BOT_TOKEN);
+    vi.stubEnv("TELEGRAM_FILE_TOKEN", "file-name");
+    try {
+      expect(await urlFor(BOT_TOKEN)).toBe(
+        "https://api.telegram.org/file/botfile-name/voice/file_0.oga",
+      );
+      expect(await urlFor("other")).toBe("https://api.telegram.org/file/botother/voice/file_0.oga");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("does not catch errors from fetchRemoteMedia (only getFile is retried)", async () => {
     const getFile = vi.fn().mockResolvedValue({ file_path: "voice/file_0.oga" });
     fetchRemoteMedia.mockRejectedValueOnce(new Error("download failed"));

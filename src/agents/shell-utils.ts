@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { killGroupRefused } from "../process/kill-tree.js";
 
 function resolvePowerShellPath(): string {
   const systemRoot = process.env.SystemRoot || process.env.WINDIR;
@@ -162,7 +163,10 @@ export function killProcessTree(pid: number): void {
 
   try {
     process.kill(-pid, "SIGKILL");
-  } catch {
+  } catch (err) {
+    if (killGroupRefused(pid, "SIGKILL", err)) {
+      return;
+    }
     try {
       process.kill(pid, "SIGKILL");
     } catch {
