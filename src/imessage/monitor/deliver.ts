@@ -3,6 +3,7 @@ import type { ReplyPayload } from "../../auto-reply/types.js";
 import { loadConfig } from "../../config/config.js";
 import { resolveMarkdownTableMode } from "../../config/markdown-tables.js";
 import { convertMarkdownTables } from "../../markdown/tables.js";
+import { sendMediaWithTextFallback } from "../../media/media-text-fallback.js";
 import type { RuntimeEnv } from "../../runtime.js";
 import type { createIMessageRpcClient } from "../client.js";
 import { sendMessageIMessage } from "../send.js";
@@ -50,21 +51,38 @@ export async function deliverReplies(params: {
         sentMessageCache?.remember(scope, chunk);
       }
     } else {
-      let first = true;
-      for (const url of mediaList) {
-        const caption = first ? text : "";
-        first = false;
-        await sendMessageIMessage(target, caption, {
-          mediaUrl: url,
-          maxBytes,
-          client,
-          accountId,
-          replyToId: payload.replyToId,
-        });
-        if (caption) {
-          sentMessageCache?.remember(scope, caption);
-        }
-      }
+      await sendMediaWithTextFallback({
+        mediaUrls: mediaList,
+        text,
+        sendMedia: async (caption, url) => {
+          await sendMessageIMessage(target, caption, {
+            mediaUrl: url,
+            maxBytes,
+            client,
+            accountId,
+            replyToId: payload.replyToId,
+          });
+          if (caption) {
+            sentMessageCache?.remember(scope, caption);
+          }
+        },
+        // A file that may not be sent does not lose the text of the reply.
+        sendText: async (fallbackText) => {
+          sentMessageCache?.remember(scope, fallbackText);
+          for (const chunk of chunkTextWithMode(fallbackText, textLimit, chunkMode)) {
+            await sendMessageIMessage(target, chunk, {
+              maxBytes,
+              client,
+              accountId,
+              replyToId: payload.replyToId,
+            });
+            sentMessageCache?.remember(scope, chunk);
+          }
+        },
+        onMediaRefused: (_url, err) => {
+          runtime.error?.(`imessage reply media skipped: ${String(err)}`);
+        },
+      });
     }
     runtime.log?.(`imessage: delivered reply to ${target}`);
   }

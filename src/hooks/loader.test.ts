@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../config/config.js";
 import {
   clearInternalHooks,
@@ -304,6 +304,36 @@ describe("loader", () => {
       expect(count).toBe(0);
       expect(getRegisteredEventKeys()).not.toContain("command:new");
     });
+
+    // Dashboard plan config-lock.md §4: the same rule as for hook folders (K11).
+    it.runIf(typeof process.getuid === "function")(
+      "config-lock-hook-root-only: a legacy handler of the Agent's user is not loaded",
+      async () => {
+        const handlerPath = path.join(tmpDir, "legacy-handler.js");
+        await fs.writeFile(handlerPath, "export default async function() {}", "utf-8");
+        const cfg: OpenClawConfig = {
+          hooks: {
+            internal: {
+              enabled: true,
+              handlers: [{ event: "command:new", module: "legacy-handler.js" }],
+            },
+          },
+        };
+        // Under the lock the env line that hides the real bundled hooks does not count, so name the folder here.
+        const load = () => loadInternalHooks(cfg, tmpDir, { bundledHooksDir: "/nonexistent" });
+        expect(await load()).toBe(1);
+        vi.stubEnv("OPENCLAW_CONFIG_LOCK", "1");
+        try {
+          if (process.getuid?.() === 0) {
+            expect(await load()).toBe(1);
+            await fs.chown(handlerPath, 1000, 1000);
+          }
+          expect(await load()).toBe(0);
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      },
+    );
 
     it("rejects legacy handler modules that escape workspace via symlink", async () => {
       const outsideHandlerPath = path.join(fixtureRoot, `outside-legacy-${caseId}.js`);

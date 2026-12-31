@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MsgContext } from "../src/auto-reply/templating.js";
 import type { OpenClawConfig } from "../src/config/config.js";
+import { resolvePreferredOpenClawTmpDir } from "../src/infra/tmp-openclaw-dir.js";
 import { applyMediaUnderstanding } from "../src/media-understanding/apply.js";
 import { clearMediaUnderstandingBinaryCacheForTests } from "../src/media-understanding/runner.js";
 
@@ -16,7 +17,10 @@ const writeExecutable = async (dir: string, name: string, content: string) => {
 };
 
 const makeTempMedia = async (ext: string) => {
-  const dir = await makeTempDir("openclaw-media-e2e-");
+  // Inbound media must sit under an allowed local root (the OpenClaw temp folder).
+  const root = resolvePreferredOpenClawTmpDir();
+  await fs.mkdir(root, { recursive: true });
+  const dir = await fs.mkdtemp(path.join(root, "openclaw-media-e2e-"));
   const filePath = path.join(dir, `sample${ext}`);
   await fs.writeFile(filePath, "audio");
   return { dir, filePath };

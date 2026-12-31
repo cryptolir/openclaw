@@ -336,6 +336,14 @@ export function registerConfigCli(program: Command) {
     });
 
   cmd
+    .command("settle")
+    .description("Make the config writes a gateway start would make, and nothing else")
+    .action(async () => {
+      const { runConfigSettle } = await import("./config-settle.js");
+      await runConfigSettle(defaultRuntime);
+    });
+
+  cmd
     .command("unset")
     .description("Remove a config value by dot path")
     .argument("<path>", "Config path (dot or bracket notation)")

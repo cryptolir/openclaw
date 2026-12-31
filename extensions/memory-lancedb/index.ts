@@ -167,7 +167,11 @@ class Embeddings {
     apiKey: string,
     private model: string,
   ) {
-    this.client = new OpenAI({ apiKey });
+    // Guarded Agent (AgentGlob key guard): fixed address, the same as src/infra/key-guard.ts.
+    this.client = new OpenAI({
+      apiKey,
+      ...(process.env.KEY_GUARD === "1" ? { baseURL: "http://openai.key-guard:8787/openai" } : {}),
+    });
   }
 
   async embed(text: string): Promise<number[]> {

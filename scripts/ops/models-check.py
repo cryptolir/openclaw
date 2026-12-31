@@ -7,6 +7,7 @@ lists their credentials see: OpenAI per effective key, ChatGPT per account. Veni
 are public and read once, here. Then:
 
   * findings  — P1 an Agent's primary model is no longer offered, P2 any other model field,
+                P2 a model Venice no longer lists (it may answer with another one: one line a model),
                 P2 a curated dashboard OpenAI model no key serves, P3 a list that could not be read;
   * push      — every ChatGPT account list that passed the gate goes to the dashboard
                 (POST /api/cron/model-lists, Bearer $CRON_SECRET), which keeps the picker to them.
@@ -18,7 +19,7 @@ is "read" only if it passes the gate (I7) — expected shape, no pagination mark
 usable entry, and not shrunk below half of the last accepted one; "dead" needs a list that was
 read (I4); a ChatGPT ref is judged only against the Agent's own accounts (I5).
 
-    models-check.py --report R --issues I --state S [--hosts eu,us,dev,team1] [--dash-repo DIR] [--no-post]
+    models-check.py --report R --issues I --state S [--hosts eu,us,dev,team1; default: all + Private] [--dash-repo DIR] [--no-post]
 """
 
 from __future__ import annotations
@@ -35,7 +36,10 @@ import sys
 import time
 import urllib.request
 
+import private_servers
+
 # ponytail: same map as versions-check.py HOSTS; one more host means one more line in both.
+# Private servers are added at run time (private_servers.py).
 HOSTS = {"eu": "89.167.70.46", "us": "5.161.84.219", "dev": "204.168.223.245", "team1": "2.31.40.68"}
 SSH_KEY = os.environ.get("SSH_KEY", os.path.expanduser("~/.ssh/hetzner-openclaw"))
 DASH_URL = os.environ.get("DASH_URL", "https://app.agentglob.com")
@@ -43,6 +47,9 @@ DASH_URL = os.environ.get("DASH_URL", "https://app.agentglob.com")
 VENICE_URL = "https://api.venice.ai/api/v1/models?type=all"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/models"
 CODEX = "openai-codex"
+# OpenRouter's router, the default its setup writes: it picks a model per call, so it is not one
+# that can be retired, and the public list names it "openrouter/auto", not "auto" (#191 r8 F1).
+OPENROUTER_AUTO = "auto"
 
 FP_RE = re.compile(r"^[0-9a-f]{16}$")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$")
@@ -520,6 +527,7 @@ def analyse(surveys: list[dict], public: dict, state: dict, curated: list[str] |
                    for (p, a), v in accepted.items() if p == CODEX}
     dead = unverified_refs = checked = 0
     blocked_by: dict[tuple[str, str], set[str]] = {}
+    unlisted: dict[str, list[str]] = {}  # Venice ref -> the Agents that use it
     for s in surveys:
         for agent, refs in sorted(s["agents"].items()):
             for path, ref in refs:
@@ -552,6 +560,8 @@ def analyse(surveys: list[dict], public: dict, state: dict, curated: list[str] |
                         for k in fps or [""]:
                             if ("openai", k) not in accepted:
                                 blocked_by.setdefault(("openai", k), set()).add(agent)
+                elif prov == "openrouter" and mid == OPENROUTER_AUTO:
+                    v = "ok"
                 elif prov in ("venice", "openrouter"):
                     key = (prov, "-")
                     if key in accepted:
@@ -567,7 +577,13 @@ def analyse(surveys: list[dict], public: dict, state: dict, curated: list[str] |
                                         f"{ref} at {path}: {len(some)} of this Agent's {prov} credentials do not "
                                         f"offer it, and the gateway may use one of them — pick a model all of them "
                                         f"offer, or remove the credential that lacks it."))
-                if v == "dead":
+                if v == "dead" and prov == "venice":
+                    # Venice keeps answering for an id it took off its list, sometimes with another
+                    # model (measured 2026-12-31: qwen3-5-9b was served as openai-gpt-oss-120b). So the
+                    # Agent works: one P2 a model, never a P1. Calls that fail are in the 06:00 scan.
+                    dead += 1
+                    unlisted.setdefault(ref, []).append(f"{s['host']}/{agent} ({'main' if is_primary(path) else 'other'})")
+                elif v == "dead":
                     dead += 1
                     pri = "P1" if is_primary(path) else "P2"
                     what = "primary model" if pri == "P1" else f"model at {path}"
@@ -576,6 +592,11 @@ def analyse(surveys: list[dict], public: dict, state: dict, curated: list[str] |
                                         f"credential — pick another in the Agent's LLM Models card."))
                 elif v == "unverified":
                     unverified_refs += 1
+
+    for ref, users in sorted(unlisted.items()):
+        issues.append(Issue("P2", "models", ref, "Venice no longer lists this model",
+                            f"used by {', '.join(users)}. Venice may still answer, with another model in its place — "
+                            f"pick a listed one in each Agent's LLM Models card."))
 
     for key, agents in sorted(blocked_by.items()):
         if key[0] == "custom":
@@ -617,7 +638,7 @@ def analyse(surveys: list[dict], public: dict, state: dict, curated: list[str] |
 
     push = {a: v for (p, a), v in accepted.items() if p == CODEX}
     lines = [f"Models check — {len(surveys)} server(s), {sum(len(s['agents']) for s in surveys)} running Agents, "
-             f"{checked} model settings checked: {dead} no longer offered, {unverified_refs} not verifiable.",
+             f"{checked} model settings checked: {dead} no longer listed, {unverified_refs} not verifiable.",
              f"Lists read: {len(accepted)} accepted, {len(why_not)} not; ChatGPT accounts to push: {len(push)}.",
              *(f"  not read: {p} {c}: {w}" for (p, c), w in sorted(why_not.items()))]
     return issues, lines, push, new_state
@@ -654,7 +675,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--report", required=True)
     ap.add_argument("--issues", required=True)
     ap.add_argument("--state", required=True, help="JSON: the last accepted list per (provider, credential)")
-    ap.add_argument("--hosts", default="eu,us,dev,team1")
+    ap.add_argument("--hosts", help="comma list; default: all, Private servers included")
     ap.add_argument("--dash-repo", default="/root/AgentGlob_Apps/openclaw-dashboard")
     ap.add_argument("--no-post", action="store_true")
     a = ap.parse_args(argv)
@@ -668,7 +689,11 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError):
             state = {}  # a broken state file only disables the shrink check for one day
     started = time.monotonic()
-    hosts = [h for h in a.hosts.split(",") if h in HOSTS]
+    try:
+        HOSTS.update(private_servers.private_servers())
+    except Exception as e:  # the 06:00 scan reports it as an issue; here the other servers go on
+        print(f"Private servers not listed: {type(e).__name__}", file=sys.stderr)
+    hosts = [h for h in a.hosts.split(",") if h in HOSTS] if a.hosts else list(HOSTS)
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(hosts) + 3) as ex:
         surveys_f = [ex.submit(survey_host, h) for h in hosts]
         venice_f = ex.submit(read_public, VENICE_URL)

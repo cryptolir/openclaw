@@ -1,5 +1,6 @@
 import type { OpenClawConfig } from "../../config/config.js";
 import { isSubagentSessionKey, resolveAgentIdFromSessionKey } from "../../routing/session-key.js";
+import { isEndUserChatSessionKey } from "../../sessions/end-user-session-key.js";
 import {
   listSpawnedSessionKeys,
   resolveInternalSessionKey,
@@ -33,8 +34,16 @@ export function resolveSessionToolsVisibility(cfg: OpenClawConfig): SessionTools
 export function resolveEffectiveSessionToolsVisibility(params: {
   cfg: OpenClawConfig;
   sandboxed: boolean;
+  /** Session the tool call comes from. */
+  requesterSessionKey?: string;
 }): SessionToolsVisibility {
-  const visibility = resolveSessionToolsVisibility(params.cfg);
+  const configured = resolveSessionToolsVisibility(params.cfg);
+  // An end-user chat session sees itself and what it spawned, never the other
+  // sessions of the agent, whatever tools.sessions.visibility says.
+  const visibility =
+    isEndUserChatSessionKey(params.requesterSessionKey) && configured !== "self"
+      ? "tree"
+      : configured;
   if (!params.sandboxed) {
     return visibility;
   }

@@ -1,5 +1,6 @@
 import { resolveChannelConfigWrites } from "../../channels/plugins/config-writes.js";
 import { normalizeChannelId } from "../../channels/registry.js";
+import { isConfigLockedError } from "../../config/config-lock.js";
 import {
   getConfigValueAtPath,
   parseConfigPath,
@@ -134,7 +135,14 @@ export const handleConfigCommand: CommandHandler = async (params, allowTextComma
         },
       };
     }
-    await writeConfigFile(validated.config);
+    try {
+      await writeConfigFile(validated.config);
+    } catch (err) {
+      if (isConfigLockedError(err)) {
+        return { shouldContinue: false, reply: { text: `⚠️ ${err.message}` } };
+      }
+      throw err;
+    }
     return {
       shouldContinue: false,
       reply: { text: `⚙️ Config updated: ${configCommand.path} removed.` },
@@ -160,7 +168,14 @@ export const handleConfigCommand: CommandHandler = async (params, allowTextComma
         },
       };
     }
-    await writeConfigFile(validated.config);
+    try {
+      await writeConfigFile(validated.config);
+    } catch (err) {
+      if (isConfigLockedError(err)) {
+        return { shouldContinue: false, reply: { text: `⚠️ ${err.message}` } };
+      }
+      throw err;
+    }
     const valueLabel =
       typeof configCommand.value === "string"
         ? `"${configCommand.value}"`

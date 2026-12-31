@@ -1,5 +1,5 @@
 ---
-summary: "CLI reference for `openclaw config` (get/set/unset config values)"
+summary: "CLI reference for `openclaw config` (get/set/unset/settle config values)"
 read_when:
   - You want to read or edit config non-interactively
 title: "config"
@@ -48,3 +48,19 @@ openclaw config set channels.whatsapp.groups '["*"]' --json
 ```
 
 Restart the gateway after edits.
+
+## Settle
+
+`openclaw config settle` makes the config writes that a gateway start would make by itself, and nothing else:
+it moves old settings to their new names and turns on the plugins of configured channels.
+Use it when the gateway can read its config but not write it. It prints one JSON line and exits with a
+non-zero code when the config is missing, invalid, or uses `$include`.
+
+```bash
+OPENCLAW_CONFIG_PATH=/tmp/openclaw.json openclaw config settle
+```
+
+## Locked config
+
+When another user owns `openclaw.json` and a sticky folder around it, the gateway refuses every config write
+with the code `CONFIG_LOCKED`.

@@ -1,7 +1,10 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { SILENT_REPLY_TOKEN, type PluginRuntime } from "openclaw/plugin-sdk";
+import {
+  resolvePreferredOpenClawTmpDir,
+  SILENT_REPLY_TOKEN,
+  type PluginRuntime,
+} from "openclaw/plugin-sdk";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredConversationReference } from "./conversation-store.js";
 const graphUploadMockState = vi.hoisted(() => ({
@@ -178,7 +181,10 @@ describe("msteams messenger", () => {
     });
 
     it("preserves parsed mentions when appending OneDrive fallback file links", async () => {
-      const tmpDir = await mkdtemp(path.join(os.tmpdir(), "msteams-mention-"));
+      // Local media is read only from allowed roots; the OpenClaw temp folder is one.
+      const tmpRoot = resolvePreferredOpenClawTmpDir();
+      await mkdir(tmpRoot, { recursive: true, mode: 0o700 });
+      const tmpDir = await mkdtemp(path.join(tmpRoot, "msteams-mention-"));
       const localFile = path.join(tmpDir, "note.txt");
       await writeFile(localFile, "hello");
 

@@ -12,10 +12,19 @@ to the 06:00 diagnostic: a report for the email and ISSUE|… lines for the AUTO
 bug_list.md. The human decision happens there: update, roll or promote, or hold the row (Hold until
 + Note), which drops its findings to P3 until that date.
 
-Read-only everywhere: `docker ps`, `docker exec <version command>`, `apt-get -s` (a simulation), and
+Read-only everywhere: `docker ps`, `docker exec <version command>` (gateways, sidecars and the document
+worker's three containers), `apt-get -s` (a simulation), and
 one `docker run --rm --network none` of the stable image on the dev server.
 
-    versions-check.py --doc DEPENDENCIES.md --report R --issues I [--latest-cache C] [--hosts eu,us,dev,team1] [--no-latest]
+Two rows are about LinkedIn, Bob's company-page posts (dashboard plan social-bob-linkedin-page-api.md):
+- `linkedin-api`: the LinkedIn-Version the code sends. Compared with the code on the dashboard's main
+  (--dash-repo), and flagged as the version's retirement nears: LinkedIn retires a version about a
+  year after its month.
+- Each Agent's LinkedIn key (not a row: a key has no version): its end date, as the dashboard's daily
+  LinkedIn key check (browser-check.py, 07:30 UTC) last read it from LinkedIn. Flagged under 14 days.
+
+    versions-check.py --doc DEPENDENCIES.md --report R --issues I [--latest-cache C] [--hosts eu,us,dev,team1]
+                      [--no-latest] [--dash-repo PATH]
 """
 
 from __future__ import annotations
@@ -31,7 +40,10 @@ import subprocess
 import sys
 import urllib.request
 
+import private_servers
+
 # ponytail: same map as agents_server_diagnostic.sh host_ip(); one more host means one more line in both.
+# Private servers are added at run time (private_servers.py).
 HOSTS = {"eu": "89.167.70.46", "us": "5.161.84.219", "dev": "204.168.223.245", "team1": "2.31.40.68"}
 REGISTRY = "europe-west1-docker.pkg.dev/gold-verve-459312-e7/openclaw-gateway/gateway"
 SSH_KEY = os.environ.get("SSH_KEY", os.path.expanduser("~/.ssh/hetzner-openclaw"))
@@ -41,7 +53,18 @@ SSH_KEY = os.environ.get("SSH_KEY", os.path.expanduser("~/.ssh/hetzner-openclaw"
 IMAGE_KEYS = ("openclaw", "node", "playwright", "chrome", "python")
 # Every row this script knows how to check. A doc row outside this set is reported, and so is a
 # missing one: a component must never drop out of the check silently.
-KNOWN = ("gateway-image", *IMAGE_KEYS, "hermes", "sidecar-chromium", "docker", "compose", "host-security")
+# The Document processing worker on the dev server (dashboard services/document-worker, compose project
+# docproc-worker): each read from its own running container.
+WORKER_KEYS = ("docling-serve", "ocrmypdf", "caddy")
+WORKER_HOST = "dev"
+KNOWN = ("gateway-image", *IMAGE_KEYS, "hermes", "sidecar-chromium", "docker", "compose", "host-security", *WORKER_KEYS,
+         "linkedin-api")
+
+# LinkedIn (dashboard repo): where the code pins its API version, and how the key is judged.
+LI_PINS = {"assets/skills/facebook-page/scripts/linkedin.py": r'^VERSION = "(\d{6})"',
+           "scripts/ops/li-page-token.py": r'^LI_VERSION = "(\d{6})"'}
+LI_API_WARN_DAYS = 90   # a LinkedIn API version is flagged this long before it retires
+LI_KEY_WARN_DAYS = 14   # a LinkedIn key is flagged this long before it ends (the key check warns then too)
 
 # Runs inside a gateway container (docker exec) or the stable image (docker run). No quotes survive
 # to the caller: each value is `key=<command output>;`.
@@ -68,7 +91,7 @@ IMG_PROBE=$(cat <<'PROBE'
 """ + IMAGE_PROBE + r"""PROBE
 )
 seen=" "
-docker ps --format '{{.Names}}|{{.Image}}|{{.Label "com.docker.compose.service"}}|{{.Label "agentglob.sidecar-of"}}' | sort | while IFS='|' read -r n img svc side; do
+docker ps --format '{{.Names}}|{{.Image}}|{{.Label "com.docker.compose.service"}}|{{.Label "agentglob.sidecar-of"}}|{{.Label "com.docker.compose.project"}}' | sort | while IFS='|' read -r n img svc side proj; do
   if [ "$svc" = openclaw-gateway ]; then
     echo "AGENT|openclaw|$n|$img|"
     case "$seen" in *" $img "*) ;; *) seen="$seen$img "; echo "IMAGE|$img|$(docker exec "$n" sh -c "$IMG_PROBE" 2>/dev/null | tr -d '\n|')";; esac
@@ -76,7 +99,26 @@ docker ps --format '{{.Names}}|{{.Image}}|{{.Label "com.docker.compose.service"}
     echo "AGENT|hermes|$n|$img|$(docker exec "$n" hermes --version 2>/dev/null | head -1 | tr -d '|')"
   elif [ -n "$side" ]; then
     echo "AGENT|sidecar|$n|$img|$(docker exec "$n" chromium --version 2>/dev/null | head -1 | tr -d '|')"
+  elif [ "$proj" = docproc-worker ]; then
+    case "$svc" in
+      docling) echo "WORKER|docling-serve|$n|$(docker exec "$n" python -c "import importlib.metadata as m; print(m.version('docling-serve'))" 2>/dev/null | head -1 | tr -d '|')";;
+      worker)  echo "WORKER|ocrmypdf|$n|$(docker exec "$n" ocrmypdf --version 2>/dev/null | head -1 | tr -d '|')";;
+      proxy)   echo "WORKER|caddy|$n|$(docker exec "$n" caddy version 2>/dev/null | head -1 | cut -d' ' -f1 | tr -d '|')";;
+    esac
   fi
+done
+# Each Agent with a LinkedIn key: when it ends, as the dashboard's 07:30 key check last read it from
+# LinkedIn (0 = not read yet), when that check last ran, and when the key file was written (a key
+# installed since then has not been checked). Never the key itself.
+for t in /root/.openclaw/agents/*/li-page/token; do
+  [ -f "$t" ] || continue
+  a=$(basename "$(dirname "$(dirname "$t")")")
+  echo "KEY|linkedin|$a|$(python3 -I -c 'import json, sys
+try:
+    k = json.load(open(sys.argv[1])).get("li_key") or {}
+    print(int(k.get("ends") or 0), int(k.get("at") or 0), sep="|")
+except Exception:
+    print("0|0")' "/root/.openclaw/browser-check/$a/state.json" 2>/dev/null)|$(stat -c %Y "$t" 2>/dev/null)"
 done
 """
 
@@ -84,7 +126,8 @@ done
 # ── versions ──────────────────────────────────────────────────────────────────────────────────────
 
 def nums(v: str | None) -> tuple[int, ...]:
-    """'v2026.09.09.1' -> (2026, 9, 9, 1); 'Hermes Agent v0.20.4 (2026.8.18)' -> (2026, 8, 18)."""
+    """'v2026.09.09.1' -> (2026, 9, 9, 1); a date in brackets wins: 'X v0.20.4 (2026.8.18)' -> (2026, 8, 18).
+    Hermes is compared through semver(), not this."""
     if not v:
         return ()
     dated = re.search(r"\((\d{4}\.\d+\.\d+)\)", v)  # Hermes reports its release date in brackets
@@ -101,6 +144,17 @@ def clean(v: str | None) -> str:
         return dated.group(1)
     m = re.search(r"v?\d+(?:\.\d+)*", v.strip())
     return m.group(0) if m else v.strip()
+
+
+def semver(v: str | None) -> str:
+    """The X.Y.Z in a Hermes version: 'Hermes Agent v0.20.4 (2026.8.18)' -> '0.20.4', 'v1.0.0' -> '1.0.0'.
+    '' for a date ('2026.8.18', 'v2026.9.24') and for anything else. Hermes moved from date tags to X.Y.Z in
+    2026-10; as plain numbers every date is "newer" than every X.Y.Z, which read as "ok" for two months, so
+    the two forms are never compared with each other."""
+    for m in re.finditer(r"(?<![\d.])v?(\d+)\.(\d+)\.(\d+)(?![\d.])", v or ""):
+        if int(m.group(1)) < 2000:
+            return ".".join(m.groups())
+    return ""
 
 
 def cmp(a: str | None, b: str | None) -> int | None:
@@ -205,6 +259,8 @@ class Survey:
     facts: dict[str, str] = dataclasses.field(default_factory=dict)
     agents: list[tuple[str, str, str, str]] = dataclasses.field(default_factory=list)  # kind, name, image, version
     images: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)       # image ref -> component -> version
+    workers: list[tuple[str, str, str]] = dataclasses.field(default_factory=list)     # component, container, version
+    keys: list[tuple[str, int, int, int]] = dataclasses.field(default_factory=list)   # agent, ends, checked, written (epoch s)
     error: str = ""
 
 
@@ -228,6 +284,10 @@ def parse_probe(host: str, stdout: str) -> Survey:
             s.agents.append((f[1], f[2], f[3], f[4].strip()))
         elif f[0] == "IMAGE" and len(f) >= 3:
             s.images[f[1]] = parse_kv(f[2])
+        elif f[0] == "WORKER" and len(f) >= 4:
+            s.workers.append((f[1], f[2], f[3].strip()))
+        elif f[0] == "KEY" and len(f) >= 6 and f[1] == "linkedin":
+            s.keys.append((f[2], *(int(x) if x.strip().isdigit() else 0 for x in f[3:6])))
     if not s.facts and not s.agents:
         s.error = "no answer"
     return s
@@ -238,7 +298,7 @@ def survey_host(host: str, timeout: int = 150) -> Survey:
     try:
         r = subprocess.run(
             ["ssh", "-i", SSH_KEY, "-o", "ConnectTimeout=15", "-o", "BatchMode=yes",
-             "-o", "StrictHostKeyChecking=accept-new", f"root@{ip}", "bash -s"],
+             "-o", "StrictHostKeyChecking=accept-new", "-o", f"HostKeyAlias={host if host.startswith('ps-') else ip}", f"root@{ip}", "bash -s"],
             input=HOST_PROBE, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return Survey(host, error=f"timed out after {timeout}s")
@@ -308,6 +368,38 @@ def latest_github(repo: str) -> Latest:
     return Latest(json.loads(_get(f"https://api.github.com/repos/{repo}/releases/latest"))["tag_name"].lstrip("v"))
 
 
+HERMES_SOAK_DAYS = 7  # owner rule (2026-12-08): a Hermes release is taken once it has been out this long
+# "Names a security fix" = carries an advisory id. A heading is not enough: routine notes have one
+# ("### Approvals and security" in v1.0.0, hardening only), and it would make every big release a P1.
+SECURITY_NOTE = re.compile(r"CVE-\d{4}-\d+|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}", re.I)
+
+
+def pick_hermes_release(releases: list[dict], today: datetime.date, target: str) -> Latest:
+    """The newest Hermes release that is not a pre-release and has been out HERMES_SOAK_DAYS. A newer one whose
+    notes name a security fix is taken at once. `security` is set when any release after `target`, up to the
+    one picked, names a security fix. Raises when nothing can be picked: an error is reported, never "ok"."""
+    rel = []
+    for r in releases:
+        v, day = semver(r.get("tag_name")), (r.get("published_at") or "")[:10]
+        if v and not r.get("prerelease") and not r.get("draft") and real_date(day):
+            rel.append((nums(v), v, datetime.date.fromisoformat(day), bool(SECURITY_NOTE.search(r.get("body") or ""))))
+    if not rel:
+        raise RuntimeError("no release with an X.Y.Z tag listed (did the tag form change?)")
+    rel.sort(reverse=True)
+    pick = next((r for r in rel if r[3] or (today - r[2]).days >= HERMES_SOAK_DAYS), None)
+    if pick is None:
+        raise RuntimeError(f"no listed release is {HERMES_SOAK_DAYS} days old yet")
+    have = nums(semver(target))
+    security = any(r[3] for r in rel if have < r[0] <= pick[0])
+    wait = f"{rel[0][1]} is out, under {HERMES_SOAK_DAYS} days old." if rel[0][0] > pick[0] else ""
+    return Latest(pick[1], security, wait)
+
+
+def latest_hermes(target: str) -> Latest:
+    return pick_hermes_release(json.loads(_get("https://api.github.com/repos/NousResearch/hermes-agent/releases?per_page=50")),
+                               datetime.date.today(), target)
+
+
 def latest_chrome() -> Latest:
     return Latest(json.loads(_get(
         "https://versionhistory.googleapis.com/v1/chrome/platforms/linux/channels/stable/versions"))["versions"][0]["version"])
@@ -335,10 +427,13 @@ def fetch_latest(pins: dict[str, Pin], only: list[str] | None = None) -> dict[st
         "node": lambda: latest_node(pins["node"].target) if "node" in pins else Latest(error="no node row"),
         "playwright": lambda: latest_npm("playwright-core"),
         "chrome": latest_chrome,
-        "hermes": lambda: latest_github("NousResearch/hermes-agent"),
+        "hermes": lambda: latest_hermes(pins["hermes"].target if "hermes" in pins else ""),
         "sidecar-chromium": latest_chrome,
         "docker": latest_docker,
         "compose": lambda: latest_github("docker/compose"),
+        "docling-serve": lambda: latest_github("docling-project/docling-serve"),
+        "ocrmypdf": lambda: latest_github("ocrmypdf/OCRmyPDF"),
+        "caddy": lambda: latest_github("caddyserver/caddy"),
     }
     if only is not None:
         jobs = {k: f for k, f in jobs.items() if k in only}
@@ -356,7 +451,7 @@ def fetch_latest(pins: dict[str, Pin], only: list[str] | None = None) -> dict[st
 
 
 LATEST_SOURCES = ("gateway-image", "openclaw", "node", "playwright", "chrome", "hermes", "sidecar-chromium",
-                  "docker", "compose")
+                  "docker", "compose", *WORKER_KEYS)
 
 
 def resolve_latest(pins: dict[str, Pin], cache: dict, today: datetime.date,
@@ -419,10 +514,13 @@ UPDATE_HOW = {
     "gateway-image": "pilot it on one Agent, then promote it (Platform, Releases)",
     **{k: _IMAGE_HOW for k in IMAGE_KEYS},
     "chrome": "update Playwright (Chrome comes with it), build a gateway image, pilot it on one Agent, then promote it",
-    "hermes": "rebuild hermes-agent on the new release, pilot it on one Hermes Agent, then roll",
+    "hermes": ("follow the dashboard's docs/plans/active/hermes-upgrade-and-sync.md (build the image, test it on a "
+               "throwaway, pilot one Hermes Agent, then the rest)"),
     "sidecar-chromium": "rebuild the sidecar image (it takes Debian's current Chromium), then re-run the Agent's provisioning",
     "docker": _HOST_HOW,
     "compose": _HOST_HOW,
+    **{k: ("update the image digest in the dashboard's services/document-worker, rebuild and restart the worker on "
+           "DevAgents when no job is running, re-run its integration tests, then raise the Target") for k in WORKER_KEYS},
 }
 
 
@@ -439,8 +537,108 @@ def names(xs: list[str], limit: int = 8) -> str:
     return ", ".join(short[:limit]) + (f" and {len(short) - limit} more" if len(short) > limit else "")
 
 
+def li_retires(version: str) -> datetime.date | None:
+    """'202609' -> about 2027-09-15: LinkedIn retires a version about a year after its month (202510 ended
+    2026-10-15). None when it is not a YYYYMM version."""
+    if not re.fullmatch(r"\d{4}(0[1-9]|1[0-2])", version or ""):
+        return None
+    return datetime.date(int(version[:4]) + 1, int(version[4:]), 15)
+
+
+LI_API_HOW = ("move `VERSION` in assets/skills/facebook-page/scripts/linkedin.py and `LI_VERSION` in "
+              "scripts/ops/li-page-token.py (dashboard) to a newer month together, seal and approve one LinkedIn "
+              "post to see it still works, then raise the Target")
+
+
+def linkedin_api(target: str, code_pins: dict[str, str] | None, today: datetime.date) -> list[Issue]:
+    out = []
+    ends = li_retires(target)
+    if ends is None:
+        return [Issue("P3", "versions", "-", "linkedin-api Target is not a LinkedIn version",
+                      f"The row says {target!r}; LinkedIn versions are a month, YYYYMM (202609).", "linkedin-api")]
+    days = (ends - today).days
+    if days <= 0:
+        out.append(Issue("P1", "versions", "-", "LinkedIn API version retired",
+                         f"{target} retired about {ends.isoformat()}, so Bob's LinkedIn posts fail. Decide: {LI_API_HOW}.",
+                         "linkedin-api"))
+    elif days <= LI_API_WARN_DAYS:
+        out.append(Issue("P2", "versions", "-", "LinkedIn API version retires soon",
+                         f"{target} retires about {ends.isoformat()} ({days} days). Decide: {LI_API_HOW}, or {HOLD_HOW}.",
+                         "linkedin-api"))
+    if code_pins is None:
+        out.append(Issue("P3", "versions", "-", "linkedin-api not compared with the code",
+                         "No dashboard checkout was given (--dash-repo), so the version the code sends was not read.",
+                         "linkedin-api"))
+        return out
+    wrong = {f: v for f, v in code_pins.items() if v != target}
+    if wrong:
+        out.append(Issue("P3", "versions", "-", "DEPENDENCIES.md linkedin-api Target differs from the code",
+                         f"The row says {target}; " + "; ".join(f"{f} has {v or 'no version'}" for f, v in sorted(wrong.items()))
+                         + ". Correct the row, or the code (the two files must agree).", "linkedin-api"))
+    return out
+
+
+LI_KEY_HOW = ("make a new key (dashboard plan social-bob-linkedin-page-api.md §5 step 4; if LinkedIn's Token Generator "
+              "fails, ask Claude for the direct sign-in way) and install it with scripts/ops/li-page-token.py")
+
+
+def linkedin_key(host: str, agent: str, ends: int, checked: int, written: int, today: datetime.date) -> list[Issue]:
+    if written and written > checked:   # installed since the last key check: the next one (07:30) reads it
+        return []
+    if not ends:
+        return [Issue("P3", host, agent, "LinkedIn key end date not read",
+                      f"{agent} has a LinkedIn key, but the daily LinkedIn key check (browser-check.py, 07:30 UTC) has no "
+                      "end date for it from LinkedIn. Look at the 'LinkedIn key' line in its browser-status.md.", "")]
+    end = datetime.datetime.fromtimestamp(ends, datetime.timezone.utc).date()
+    days = (end - today).days
+    if days <= 0:
+        return [Issue("P1", host, agent, "LinkedIn key ran out",
+                      f"{agent}'s LinkedIn key ended {end.isoformat()}, so Bob can't post on the LinkedIn page. "
+                      f"Decide: {LI_KEY_HOW}.", "")]
+    if days < LI_KEY_WARN_DAYS:
+        return [Issue("P2", host, agent, "LinkedIn key ends soon",
+                      f"{agent}'s LinkedIn key ends {end.isoformat()} ({days} days). Decide: {LI_KEY_HOW}.", "")]
+    return []
+
+
+def read_code_pins(repo: str) -> dict[str, str] | None:
+    """The LinkedIn-Version each file pins on the dashboard's origin/main ('' when a file has none). None
+    when no checkout was given or git can't read it."""
+    if not repo:
+        return None
+    out = {}
+    for path, pattern in LI_PINS.items():
+        try:
+            text = subprocess.run(["git", "-C", repo, "show", f"origin/main:{path}"], capture_output=True,
+                                  text=True, timeout=30, check=True).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        m = re.search(pattern, text, re.M)
+        out[path] = m.group(1) if m else ""
+    return out
+
+
+# The Hermes version the dashboard's ChatGPT model list was copied from (dashboard repo).
+HERMES_PICK = ("lib/agent-runtime/hermes-model-pick.ts", r'^export const HERMES_CODEX_KNOWN_VERSION = "([^"]*)"')
+
+
+def read_hermes_pick(repo: str) -> str | None:
+    """That version on the dashboard's origin/main ('' when the file has none). None when no checkout was given
+    or git can't read it."""
+    if not repo:
+        return None
+    try:
+        text = subprocess.run(["git", "-C", repo, "show", f"origin/main:{HERMES_PICK[0]}"], capture_output=True,
+                              text=True, timeout=30, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(HERMES_PICK[1], text, re.M)
+    return m.group(1) if m else ""
+
+
 def analyse(pins: dict[str, Pin], surveys: list[Survey], stable: tuple[str, dict[str, str]] | None,
-            latest: dict[str, Latest] | None, today: datetime.date) -> tuple[list[Issue], list[str]]:
+            latest: dict[str, Latest] | None, today: datetime.date,
+            code_pins: dict[str, str] | None = None, hermes_pick: str | None = None) -> tuple[list[Issue], list[str]]:
     issues: list[Issue] = []
     add = issues.append
 
@@ -457,6 +655,18 @@ def analyse(pins: dict[str, Pin], surveys: list[Survey], stable: tuple[str, dict
 
     def target(pid: str) -> str:
         return pins[pid].target if pid in pins else ""
+
+    hermes_target = semver(target("hermes"))
+    if target("hermes") and not hermes_target:
+        add(Issue("P3", "versions", "-", "hermes Target is not an X.Y.Z version",
+                  f"The row says {target('hermes')!r}. Hermes releases are numbered X.Y.Z (0.23.6, 1.0.0); a date reads as "
+                  "newer than all of them, so nothing about Hermes was compared. Set the Target to the version the "
+                  "Hermes Agents run (`hermes --version`).", "hermes"))
+    elif hermes_target and hermes_pick is not None and hermes_pick != hermes_target:
+        add(Issue("P2", "versions", "-", "Hermes model list is for another Hermes version",
+                  f"The Target is {hermes_target}; the dashboard's ChatGPT model list for Hermes Agents "
+                  f"({HERMES_PICK[0]}) was copied from {hermes_pick or 'no version'}. Update the list for the Target "
+                  "(or correct the Target), so the picker offers what that Hermes can run.", "hermes"))
 
     # 1. What runs, against the Target (agents, sidecars, servers).
     gw = target("gateway-image")
@@ -476,11 +686,28 @@ def analyse(pins: dict[str, Pin], surveys: list[Survey], stable: tuple[str, dict
                       f"Stable is {gw}. {groups}. Decide: upgrade them one at a time from the dashboard "
                       "(each Agent's Upgrade moves it to the latest stable, under its deploy lock), or "
                       f"{HOLD_HOW}.", "gateway-image"))
-        for kind, pid, label in (("hermes", "hermes", "Hermes"), ("sidecar", "sidecar-chromium", "sidecar Chromium")):
-            old = [name for k, name, _i, ver in s.agents if k == kind and target(pid) and cmp(ver, target(pid)) == -1]
-            if old:
-                add(Issue("P2", s.host, f"{len(old)} agents", f"Older {label} than the Target",
-                          f"Target {target(pid)}. Behind: {names(old)}. Decide: rebuild and restart them, or {HOLD_HOW}.", pid))
+        # Hermes: X.Y.Z against X.Y.Z only (see semver). A Target that is not one is reported once, below.
+        herm = [(name, semver(ver)) for k, name, _i, ver in s.agents if k == "hermes"]
+        unread = [name for name, v in herm if not v]
+        if unread:
+            add(Issue("P3", s.host, f"{len(unread)} agents", "Hermes version not read",
+                      f"`hermes --version` gave no X.Y.Z version on {names(unread)}, so they were not compared with the "
+                      "Target. Check the container, or the version form this check reads.", "hermes"))
+        old = [name for name, v in herm if v and hermes_target and cmp(v, hermes_target) == -1]
+        if old:
+            add(Issue("P2", s.host, f"{len(old)} agents", "Older Hermes than the Target",
+                      f"Target {hermes_target}. Behind: {names(old)}. Decide: upgrade them from the dashboard, or {HOLD_HOW}.",
+                      "hermes"))
+        old = [name for k, name, _i, ver in s.agents
+               if k == "sidecar" and target("sidecar-chromium") and cmp(ver, target("sidecar-chromium")) == -1]
+        if old:
+            add(Issue("P2", s.host, f"{len(old)} agents", "Older sidecar Chromium than the Target",
+                      f"Target {target('sidecar-chromium')}. Behind: {names(old)}. Decide: rebuild and restart them, or "
+                      f"{HOLD_HOW}.", "sidecar-chromium"))
+        for comp, name, ver in s.workers:
+            if target(comp) and cmp(ver, target(comp)) == -1:
+                add(Issue("P2", s.host, "-", f"Document worker {comp} older than the Target",
+                          f"{name} runs {clean(ver) or ver}, Target {target(comp)}. Decide: {UPDATE_HOW[comp]}, or {HOLD_HOW}.", comp))
         for pid, key in (("docker", "docker"), ("compose", "compose")):
             have = s.facts.get(key, "")
             if target(pid) and have and cmp(have, target(pid)) == -1:
@@ -500,6 +727,17 @@ def analyse(pins: dict[str, Pin], surveys: list[Survey], stable: tuple[str, dict
             add(Issue("P3", s.host, "-", "Reboot pending",
                       f"{s.host} has installed updates that need a reboot (/var/run/reboot-required). Every Agent there "
                       "restarts with it. Decide when, or " + HOLD_HOW + ".", "host-security"))
+
+    # 1b. A worker row whose container was not found on the dev server (read without error): the worker is
+    # down or was removed. Only judged when the dev server was surveyed.
+    dev = next((s for s in surveys if s.host == WORKER_HOST and not s.error), None)
+    if dev is not None:
+        seen = {comp for comp, _n, ver in dev.workers if clean(ver)}
+        for comp in WORKER_KEYS:
+            if comp in pins and comp not in seen:
+                add(Issue("P3", WORKER_HOST, "-", f"Document worker {comp} not read",
+                          f"No running {comp} container of the document worker (compose project docproc-worker) answered on "
+                          f"{WORKER_HOST}. If Document processing is in use, the worker is down: check it on DevAgents.", comp))
 
     # 2. The stable image against the Targets of the image rows (keeps this doc true).
     if stable is not None and gw:
@@ -527,6 +765,13 @@ def analyse(pins: dict[str, Pin], surveys: list[Survey], stable: tuple[str, dict
         if pid == "node" and lat.note:  # a newer LTS line is its own decision (a major upgrade)
             add(Issue("P3", "versions", "-", "Newer Node LTS line", f"{lat.note} Target {pins[pid].target}. "
                       f"Decide: plan the move (base image in the fork's Dockerfile), or {HOLD_HOW}.", pid))
+        if pid == "hermes":
+            if not hermes_target:
+                continue  # reported above; a date Target is never compared
+            if not semver(lat.version):
+                add(Issue("P3", "versions", "-", "Latest hermes not read",
+                          f"The newest Hermes release is tagged {lat.version!r}, not X.Y.Z, so it was not compared.", pid))
+                continue
         g = gap(pins[pid].target, lat.version)
         if not g:
             continue
@@ -546,6 +791,13 @@ def analyse(pins: dict[str, Pin], surveys: list[Survey], stable: tuple[str, dict
         how = UPDATE_HOW.get(pid, "update it, pilot it on one Agent, then roll")
         add(Issue(pri, "versions", "-", what,
                   f"Target {pins[pid].target}, newest {lat.version}: {why}. Decide: {how}, or {HOLD_HOW}.", pid))
+
+    # 4. LinkedIn: the API version the code sends, and each Agent's key.
+    if "linkedin-api" in pins:
+        issues.extend(linkedin_api(pins["linkedin-api"].target, code_pins, today))
+    for s in surveys:
+        for agent, ends, checked, written in s.keys:
+            issues.extend(linkedin_key(s.host, agent, ends, checked, written, today))
 
     # Holds: a held row's findings drop to P3 and carry the decision, until the date passes.
     for i in issues:
@@ -587,7 +839,7 @@ def report(pins, surveys, stable, latest, issues, today) -> list[str]:
         out.append(f"  {s.host}: " + ("; ".join(parts) or "no OpenClaw Agents"))
         for kind, n, _i, v in s.agents:
             if kind in ("hermes", "sidecar"):
-                out.append(f"    {kind} {n}: {clean(v) or '?'}")
+                out.append(f"    {kind} {n}: {(semver(v) if kind == 'hermes' else clean(v)) or '?'}")
     out += ["", "Image contents (what running containers report, per image):"]
     seen = set()
     for s in surveys:
@@ -606,6 +858,23 @@ def report(pins, surveys, stable, latest, issues, today) -> list[str]:
             f = s.facts
             out.append(f"  {s.host}: docker {f.get('docker', '?')} · compose {f.get('compose', '?')} · {f.get('os', '?')}"
                        f" · {f.get('security_updates', '?')} security update(s) · reboot {'pending' if f.get('reboot_required') == 'yes' else 'no'}")
+            if s.workers:
+                out.append(f"    document worker: " + " · ".join(f"{c} {clean(v) or '?'}" for c, _n, v in s.workers))
+    keys = [(s.host, *k) for s in surveys if not s.error for k in s.keys]
+    if keys or "linkedin-api" in pins:
+        out += ["", "LinkedIn:"]
+        if "linkedin-api" in pins:
+            r = li_retires(pins["linkedin-api"].target)
+            out.append(f"  API version {pins['linkedin-api'].target}: retires about {r.isoformat() if r else '?'}")
+        for host, agent, ends, checked, written in keys:
+            if written and written > checked:
+                say = "new LinkedIn key, checked at the next 07:30 UTC key check"
+            elif ends:
+                end = datetime.datetime.fromtimestamp(ends, datetime.timezone.utc).date()
+                say = f"LinkedIn key ends {end.isoformat()} ({(end - today).days} days)"
+            else:
+                say = "LinkedIn key end date not read yet"
+            out.append(f"  {host} {agent}: {say}")
     return out
 
 
@@ -621,10 +890,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--doc", required=True, help="docs/DEPENDENCIES.md, or - for stdin")
     ap.add_argument("--report", required=True)
     ap.add_argument("--issues", required=True)
-    ap.add_argument("--hosts", default="eu,us,dev,team1")
+    ap.add_argument("--hosts", default="", help="default: every server, Private ones included")
     ap.add_argument("--no-latest", action="store_true", help="skip the upstream lookups")
     ap.add_argument("--latest-cache", default="", help="JSON file keeping the weekly upstream answers")
     ap.add_argument("--today", default="", help="YYYY-MM-DD, for holds (default: today, UTC)")
+    ap.add_argument("--dash-repo", default="", help="a dashboard checkout; its origin/main is read for the LinkedIn version")
     a = ap.parse_args(argv)
     today = datetime.date.fromisoformat(a.today) if a.today else datetime.datetime.now(datetime.timezone.utc).date()
 
@@ -642,7 +912,11 @@ def main(argv: list[str] | None = None) -> int:
         write(a.report, f"Version check — {today}: NOT RUN, {e}\n")
         return 0
 
-    hosts = [h for h in a.hosts.split(",") if h in HOSTS]
+    try:
+        HOSTS.update(private_servers.private_servers())
+    except Exception as e:  # the 06:00 scan reports it as an issue; here the other servers go on
+        print(f"Private servers not listed: {type(e).__name__}", file=sys.stderr)
+    hosts = [h for h in a.hosts.split(",") if h in HOSTS] if a.hosts else list(HOSTS)
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(hosts) + 2) as ex:
         surveys_f = [ex.submit(survey_host, h) for h in hosts]
         stable_f = ex.submit(probe_stable_image, pins["gateway-image"].target) if "gateway-image" in pins else None
@@ -660,7 +934,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.latest_cache and new_cache is not None:
         write(a.latest_cache + ".tmp", json.dumps(new_cache, indent=1, sort_keys=True))
         os.replace(a.latest_cache + ".tmp", a.latest_cache)
-    issues, lines = analyse(pins, surveys, stable, latest, today)
+    issues, lines = analyse(pins, surveys, stable, latest, today, read_code_pins(a.dash_repo),
+                            read_hermes_pick(a.dash_repo))
     write(a.issues, "".join(i.line() + "\n" for i in issues))
     write(a.report, "\n".join(lines) + "\n")
     print("\n".join(lines))

@@ -21,7 +21,7 @@ beforeAll(async () => {
 installTriggerHandlingE2eTestHooks();
 
 describe("trigger handling", () => {
-  it("reports active auth profile and key snippet in status", async () => {
+  it("reports active auth profile in status without key characters", async () => {
     await withTempHome(async (home) => {
       const runEmbeddedPiAgentMock = getRunEmbeddedPiAgentMock();
       const cfg = makeCfg(home);
@@ -80,7 +80,9 @@ describe("trigger handling", () => {
       );
       const text = Array.isArray(res) ? res[0]?.text : res?.text;
       expect(text).toContain("api-key");
-      expect(text).toMatch(/\u2026|\.{3}/);
+      // The label names the profile, and carries no characters of the key.
+      expect(text).not.toContain("sk-tes");
+      expect(text).not.toContain("abcdef");
       expect(text).toContain("(anthropic:work)");
       expect(text).not.toContain("mixed");
       expect(runEmbeddedPiAgentMock).not.toHaveBeenCalled();

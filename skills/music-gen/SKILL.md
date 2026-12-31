@@ -28,8 +28,9 @@ use the built-in TTS instead — this is for generated music/audio, not narratio
 python3 {baseDir}/scripts/generate.py "20 second calm lofi loop, no vocals"
 # → prints the path to the generated .mp3
 
-# optional explicit output path:
-python3 {baseDir}/scripts/generate.py "upbeat 8-bit chiptune victory theme" /tmp/victory.mp3
+# optional explicit output path (keep it under the workspace or /tmp/openclaw:
+# a file in plain /tmp is not sent):
+python3 {baseDir}/scripts/generate.py "upbeat 8-bit chiptune victory theme" /tmp/openclaw/victory.mp3
 ```
 
 Then **send the printed file** on the current channel (the same file-send you use

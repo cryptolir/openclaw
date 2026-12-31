@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { logVerbose, shouldLogVerbose } from "../globals.js";
 import { SafeOpenError, readLocalFileSafely } from "../infra/fs-safe.js";
 import type { SsrFPolicy } from "../infra/net/ssrf.js";
+import { resolvePreferredOpenClawTmpDir } from "../infra/tmp-openclaw-dir.js";
 import { type MediaKind, maxBytesForKind, mediaKindFromMime } from "../media/constants.js";
 import { fetchRemoteMedia } from "../media/fetch.js";
 import {
@@ -57,6 +58,9 @@ export function getDefaultLocalRoots(): readonly string[] {
   return getDefaultMediaLocalRoots();
 }
 
+/** `openclaw-2026-01-01.log`, `openclaw.log`, and rotated copies such as `x.log.1`. */
+const LOG_FILE_NAME_RE = /\.log(?:\.[^.]+)?$/i;
+
 async function assertLocalMediaAllowed(
   mediaPath: string,
   localRoots: readonly string[] | "any" | undefined,
@@ -91,6 +95,23 @@ async function assertLocalMediaAllowed(
           );
         }
       }
+    }
+  }
+  // The OpenClaw temp folder is also the default gateway log folder. A log
+  // file directly in it is never media, whatever roots the caller passed.
+  if (LOG_FILE_NAME_RE.test(path.basename(resolved))) {
+    const tmpRoot = resolvePreferredOpenClawTmpDir();
+    let resolvedTmpRoot: string;
+    try {
+      resolvedTmpRoot = await fs.realpath(tmpRoot);
+    } catch {
+      resolvedTmpRoot = path.resolve(tmpRoot);
+    }
+    if (path.dirname(resolved) === resolvedTmpRoot) {
+      throw new LocalMediaAccessError(
+        "path-not-allowed",
+        `Local media path is not under an allowed directory: ${mediaPath}`,
+      );
     }
   }
   for (const root of roots) {

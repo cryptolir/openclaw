@@ -46,6 +46,12 @@ export function registerPreActionHooks(program: Command, programVersion: string)
     if (commandPath[0] === "doctor" || commandPath[0] === "completion") {
       return;
     }
+    // Settle runs on a copy, with the Agent's folder read-only and no keys in the environment. The guard
+    // would try state migrations there, and would reject a config that names an env key. Settle checks
+    // the config itself.
+    if (commandPath[0] === "config" && commandPath[1] === "settle") {
+      return;
+    }
     const { ensureConfigReady } = await import("./config-guard.js");
     await ensureConfigReady({ runtime: defaultRuntime, commandPath });
     // Load plugins for commands that need channel access

@@ -21,6 +21,7 @@ import {
   DEFAULT_AGENT_ID,
   resolveAgentIdFromSessionKey,
 } from "../../routing/session-key.js";
+import { isEndUserChatSessionKey } from "../../sessions/end-user-session-key.js";
 import { applyModelOverrideToSessionEntry } from "../../sessions/model-overrides.js";
 import { resolveAgentDir } from "../agent-scope.js";
 import { formatUserTime, resolveUserTimeFormat, resolveUserTimezone } from "../date-time.js";
@@ -189,7 +190,15 @@ export function createSessionStatusTool(opts?: {
       const a2aPolicy = createAgentToAgentPolicy(cfg);
 
       const requestedKeyParam = readStringParam(params, "sessionKey");
-      let requestedKeyRaw = requestedKeyParam ?? opts?.agentSessionKey;
+      // An end-user chat session reads only its own status and sets no model.
+      // A `sessionKey` it passes (often "main", by habit) is ignored: the
+      // answer is always for the caller's own session.
+      const callerKey = opts?.agentSessionKey;
+      const endUserCaller = isEndUserChatSessionKey(callerKey);
+      if (endUserCaller && readStringParam(params, "model") !== undefined) {
+        throw new Error("The model cannot be changed from this session.");
+      }
+      let requestedKeyRaw = endUserCaller ? callerKey : (requestedKeyParam ?? callerKey);
       if (!requestedKeyRaw?.trim()) {
         throw new Error("sessionKey required");
       }

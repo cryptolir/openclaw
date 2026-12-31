@@ -72,7 +72,13 @@ fi
 
 mkdir -p "$(dirname "$out")"
 
-curl -sS https://api.openai.com/v1/audio/transcriptions \
+# Guarded Agent (AgentGlob key guard): a fixed address, never one from a variable.
+url="https://api.openai.com/v1/audio/transcriptions"
+if [[ "${KEY_GUARD:-}" == "1" ]]; then
+  url="http://openai.key-guard:8787/openai/audio/transcriptions"
+fi
+
+curl -sS "$url" \
   -H "Authorization: Bearer $OPENAI_API_KEY" \
   -H "Accept: application/json" \
   -F "file=@${in}" \

@@ -10,6 +10,7 @@ import { markdownToSignalTextChunks } from "../../signal/format.js";
 import { createOutboundTestPlugin, createTestRegistry } from "../../test-utils/channel-plugins.js";
 import { createIMessageTestPlugin } from "../../test-utils/imessage-test-plugin.js";
 import { createInternalHookEventPayload } from "../../test-utils/internal-hook-event-payload.js";
+import { LocalMediaAccessError } from "../../web/media.js";
 
 const mocks = vi.hoisted(() => ({
   appendAssistantMessageToSessionTranscript: vi.fn(async () => ({ ok: true, sessionFile: "x" })),
@@ -194,6 +195,49 @@ describe("deliverOutboundPayloads", () => {
         mediaLocalRoots: expect.arrayContaining([path.join(STATE_DIR, "workspace-work")]),
       }),
     );
+  });
+
+  it("sends the text without the file when a local file may not be sent", async () => {
+    const sendTelegram = vi
+      .fn()
+      .mockImplementation(async (_to: string, _text: string, opts?: { mediaUrl?: string }) => {
+        if (opts?.mediaUrl) {
+          throw new LocalMediaAccessError(
+            "path-not-allowed",
+            `Local media path is not under an allowed directory: ${opts.mediaUrl}`,
+          );
+        }
+        return { messageId: "m1", chatId: "c1" };
+      });
+
+    const results = await deliverOutboundPayloads({
+      cfg: { channels: { telegram: { botToken: "tok-1" } } },
+      channel: "telegram",
+      to: "123",
+      payloads: [{ text: "Here is the chart.", mediaUrl: "/tmp/x.png" }],
+      deps: { sendTelegram },
+    });
+
+    expect(sendTelegram).toHaveBeenCalledTimes(2);
+    expect(sendTelegram.mock.calls[1]?.[1]).toBe("Here is the chart.");
+    expect(sendTelegram.mock.calls[1]?.[2]?.mediaUrl).toBeUndefined();
+    expect(results).toEqual([{ channel: "telegram", messageId: "m1", chatId: "c1" }]);
+  });
+
+  it("still fails a media-only payload whose file may not be sent", async () => {
+    const sendTelegram = vi
+      .fn()
+      .mockRejectedValue(new LocalMediaAccessError("path-not-allowed", "not allowed"));
+
+    await expect(
+      deliverOutboundPayloads({
+        cfg: { channels: { telegram: { botToken: "tok-1" } } },
+        channel: "telegram",
+        to: "123",
+        payloads: [{ mediaUrl: "/tmp/x.png" }],
+        deps: { sendTelegram },
+      }),
+    ).rejects.toThrow("not allowed");
   });
 
   it("uses signal media maxBytes from config", async () => {

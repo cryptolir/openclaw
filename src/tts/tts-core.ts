@@ -10,6 +10,7 @@ import {
 } from "../agents/model-selection.js";
 import { resolveModel } from "../agents/pi-embedded-runner/model.js";
 import type { OpenClawConfig } from "../config/config.js";
+import { withKeyGuard } from "../infra/key-guard.js";
 import type {
   ResolvedTtsConfig,
   ResolvedTtsModelOverrides,
@@ -27,7 +28,7 @@ export function isValidVoiceId(voiceId: string): boolean {
 function normalizeElevenLabsBaseUrl(baseUrl: string): string {
   const trimmed = baseUrl.trim();
   if (!trimmed) {
-    return DEFAULT_ELEVENLABS_BASE_URL;
+    return withKeyGuard("elevenlabs", DEFAULT_ELEVENLABS_BASE_URL);
   }
   return trimmed.replace(/\/+$/, "");
 }
@@ -335,14 +336,13 @@ export const OPENAI_TTS_MODELS = ["gpt-4o-mini-tts", "tts-1", "tts-1-hd"] as con
  * Note: Read at runtime (not module load) to support config.env loading.
  */
 function getOpenAITtsBaseUrl(): string {
-  return (process.env.OPENAI_TTS_BASE_URL?.trim() || "https://api.openai.com/v1").replace(
-    /\/+$/,
-    "",
-  );
+  return (
+    process.env.OPENAI_TTS_BASE_URL?.trim() || withKeyGuard("openai", "https://api.openai.com/v1")
+  ).replace(/\/+$/, "");
 }
 
 function isCustomOpenAIEndpoint(): boolean {
-  return getOpenAITtsBaseUrl() !== "https://api.openai.com/v1";
+  return getOpenAITtsBaseUrl() !== withKeyGuard("openai", "https://api.openai.com/v1");
 }
 export const OPENAI_TTS_VOICES = [
   "alloy",

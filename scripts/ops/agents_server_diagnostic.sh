@@ -23,11 +23,16 @@
 #   - uncaught EPIPE / plugin (mcp-bridge) crash ................ P1
 #   - model not responding (typing-TTL / no-reply / timeout) .... P1
 #   - auth/token failure (401, setMyCommands) ................... P1
+#   - failed model calls in the last 24 h (model_failures.py): no
+#     fallback, no credit, or a refused sign-in or key ......... P1
+#     otherwise, from 3 calls on ............................... P2
 #   - provider model-discovery timeout (e.g. venice) ............ P2
 #   - disk free < DISK_FREE_WARN_GB (one image pull left) ....... P2
 #   - no docker log rotation (unbounded logs) ................... P2
 #   - docker.env key not reaching the container ................. P2
 #   - container holds a value its own docker.env does not ....... P1
+#   - container mounts a host path that no longer exists ........ P1
+#   - container mounts a path inside a git worktree ............. P2
 #   - SECRETS CONTAINMENT: container can read a non-empty secrets
 #     file, or a .bak/.tmp snapshot, through any mount ........... P1
 #   - compose file missing the secrets shadow line ............... P1
@@ -37,7 +42,7 @@
 #
 # Usage:
 #   ./agents_server_diagnostic.sh [options] [host ...]
-#     host            one or more of: eu  us  dev  team1  all  (default: all)
+#     host            one or more of: eu  us  dev  team1  ps-<id>  all  (default: all)
 #
 #   --bug-list PATH   path to bug_list.md   (default: $DASH_REPO/docs/ops/bug_list.md)
 #   --no-write        print the report only; do not touch bug_list.md
@@ -51,13 +56,19 @@ set -uo pipefail
 
 # ── Fleet definition (functions, not assoc arrays → bash 3.2 / macOS safe) ────
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/hetzner-openclaw}"
-host_ip()    { case "$1" in eu) echo "89.167.70.46";; us) echo "5.161.84.219";; dev) echo "204.168.223.245";; team1) echo "2.31.40.68";; *) echo "";; esac; }
-host_label() { case "$1" in eu) echo "1stClaw/EU";; us) echo "2ndClaw/US";; dev) echo "DevAgents/Dev";; team1) echo "team-1/Team";; *) echo "$1";; esac; }
+host_ip()    { case "$1" in eu) echo "89.167.70.46";; us) echo "5.161.84.219";; dev) echo "204.168.223.245";; team1) echo "2.31.40.68";; ps-*) awk -v h="$1" '$1==h{print $2}' <<< "$PRIVATE";; *) echo "";; esac; }
+host_label() { case "$1" in eu) echo "1stClaw/EU";; us) echo "2ndClaw/US";; dev) echo "DevAgents/Dev";; team1) echo "team-1/Team";; ps-*) echo "Private server $1";; *) echo "$1";; esac; }
 # dev = DevAgents, a platform-only deploy target since dashboard #480 (2026-09-02).
 # The probe runs on DevAgents itself for that host — over ssh like the others,
 # so one code path serves all three. Same SSH_KEY; it is authorized there.
 # team1 = the first Deploy a Team server (Hetzner CPX32, Germany), added 2026-10-15.
 ALL_HOSTS="eu us dev team1"
+# ps-… = Private servers, one customer's own (private_servers.py). They come and go, so they are asked for, not listed here.
+PRIVATE_OK=1
+PRIVATE="$(python3 "$(dirname "${BASH_SOURCE[0]}")/private_servers.py" 2>/dev/null)" || PRIVATE_OK=0
+ALL_HOSTS="$ALL_HOSTS$(awk 'NF{printf " %s", $1}' <<< "$PRIVATE")"
+# A Private server's host key is kept under its id: Hetzner gives a removed server's address to the next one.
+host_key_name() { case "$1" in ps-*) echo "$1";; *) host_ip "$1";; esac; }
 
 # ── Thresholds (tune here) ───────────────────────────────────────────────────
 # Disk is judged in GB FREE, not % used: what breaks is the next gateway image
@@ -90,6 +101,8 @@ WORKSPACE_DIR_WARN_MB=500 # MiB per-agent workspace/ dir → P1
 #     by the EU host older provisioning template; zero readers in openclaw src/
 #     or skills/ (verified 2026-08-09), i.e. dead entries rather than a
 #     forwarding bug.
+#   OPENCLAW_CONFIG_LOCKED, OPENCLAW_WORKSPACE_LOCKED - marks for the config-lock
+#     check below. Host-only on purpose: nothing in the container reads them.
 #
 # Deliberately NOT silenced, because they DO have readers and so a missing
 # forward is a real fault: GEMINI_API_KEY (16 refs). RPC_URL was listed here too
@@ -97,7 +110,7 @@ WORKSPACE_DIR_WARN_MB=500 # MiB per-agent workspace/ dir → P1
 # from the global env and from every agent, so there is nothing left to flag.
 # run of this check found GEMINI_API_KEY on an EU agent with no compose entry -
 # a fifth instance of the OB-21 class, which is the whole point of the check.
-ENV_FORWARD_IGNORE="OPENCLAW_IMAGE OPENCLAW_CONFIG_DIR OPENCLAW_WORKSPACE_DIR OPENCLAW_GATEWAY_PORT OPENCLAW_BRIDGE_PORT OPENCLAW_GATEWAY_BIND OPENCLAW_HOME_VOLUME OPENCLAW_EXTRA_MOUNTS OPENCLAW_DOCKER_APT_PACKAGES NVIDIA_API_KEY WALLET_PRIVATE_KEY RAIN_API_KEY HYPERLIQUID_PRIVATE_KEY GOG_KEYRING_PASSWORD GOG_KEYRING_BACKEND"
+ENV_FORWARD_IGNORE="OPENCLAW_IMAGE OPENCLAW_CONFIG_DIR OPENCLAW_WORKSPACE_DIR OPENCLAW_GATEWAY_PORT OPENCLAW_BRIDGE_PORT OPENCLAW_GATEWAY_BIND OPENCLAW_HOME_VOLUME OPENCLAW_EXTRA_MOUNTS OPENCLAW_DOCKER_APT_PACKAGES NVIDIA_API_KEY WALLET_PRIVATE_KEY RAIN_API_KEY HYPERLIQUID_PRIVATE_KEY GOG_KEYRING_PASSWORD GOG_KEYRING_BACKEND OPENCLAW_CONFIG_LOCKED OPENCLAW_WORKSPACE_LOCKED"
 
 # ── Args ─────────────────────────────────────────────────────────────────────
 SELECT="" ; WRITE=1
@@ -112,7 +125,7 @@ while [[ $# -gt 0 ]]; do
     --no-write) WRITE=0; shift ;;
     --since)    LOG_SINCE="$2"; shift 2 ;;
     -h|--help)  sed -n '2,49p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    eu|us|dev|team1)  SELECT="$SELECT $1"; shift ;;
+    eu|us|dev|team1|ps-*)  SELECT="$SELECT $1"; shift ;;
     all)        SELECT="$ALL_HOSTS"; shift ;;
     *) echo "ERROR: unknown arg '$1' (try --help)" >&2; exit 2 ;;
   esac
@@ -125,7 +138,7 @@ done
 #   ISSUE|<P0|P1|P2|P3>|<host>|<agent|->|<title>|<detail>
 remote_probe() {
   local name="$1" ip="$2"
-  ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+  ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o HostKeyAlias="$(host_key_name "$name")" \
       "root@${ip}" \
       "HOST_NAME='${name}' LOG_SINCE='${LOG_SINCE}' DISK_FREE_WARN_GB='${DISK_FREE_WARN_GB}' DISK_FREE_CRIT_GB='${DISK_FREE_CRIT_GB}' MEM_AVAIL_WARN='${MEM_AVAIL_WARN}' SWAP_USED_WARN='${SWAP_USED_WARN}' SESSION_DIR_WARN_MB='${SESSION_DIR_WARN_MB}' WORKSPACE_DIR_WARN_MB='${WORKSPACE_DIR_WARN_MB}' ENV_FORWARD_IGNORE='${ENV_FORWARD_IGNORE}' bash -s" 2>/dev/null <<'REMOTE'
 set -uo pipefail
@@ -216,7 +229,7 @@ for cname in $(docker ps -a --format '{{.Names}}' | grep -- '-openclaw-gateway-1
   fi
 
   logs=$(docker logs "$cname" --since "$LOG_SINCE" 2>&1)
-  grep -qiE 'Uncaught exception|EPIPE' <<< "$logs\" \
+  grep -qiE 'Uncaught exception|EPIPE' <<< "$logs" \
     && em "ISSUE|P1|$H|$agent|Gateway uncaught exception|EPIPE/Uncaught in last ${LOG_SINCE} — likely a plugin/MCP server crash (see mcp-bridge)."
   # `aborted due to timeout` was REMOVED from this pattern 2026-08-10. It matched
   # the venice model-DISCOVERY timeout, which the P2 rule below already reports
@@ -228,7 +241,7 @@ for cname in $(docker ps -a --format '{{.Names}}' | grep -- '-openclaw-gateway-1
   # after it). Same shape as the 401 rule above — two different failures sharing
   # one rule, the remedy wrong for one of them. This rule now keeps only the
   # signals that mean a real request went unanswered.
-  grep -qiE 'typing TTL reached|no reply' <<< "$logs\" \
+  grep -qiE 'typing TTL reached|no reply' <<< "$logs" \
     && em "ISSUE|P1|$H|$agent|Model not responding|typing-TTL / no-reply in logs — a request went unanswered; primary model may be hanging or invalid."
   # Two DIFFERENT failures used to share this rule, and the shared remedy was
   # wrong for one of them. Measured on us/projectmanager (2026-08-09): the only
@@ -237,15 +250,15 @@ for cname in $(docker ps -a --format '{{.Names}}' | grep -- '-openclaw-gateway-1
   # which is involved. `Unauthorized` here is the GATEWAY's own auth handshake,
   # not a provider 401. Genuine revoked-credential cases are already caught,
   # correctly, by the `terminal channel error` rule below.
-  grep -qiE 'setMyCommands.*401|: 401' <<< "$logs\" \
+  grep -qiE 'setMyCommands.*401|: 401' <<< "$logs" \
     && em "ISSUE|P1|$H|$agent|Provider auth failure (401)|A 401 from an upstream API in the last ${LOG_SINCE} — bot token or API key likely invalid."
-  grep -q 'reason=token_mismatch' <<< "$logs\" \
+  grep -q 'reason=token_mismatch' <<< "$logs" \
     && em "ISSUE|P1|$H|$agent|Gateway token mismatch|The dashboard and this container disagree on the gateway token, so calls are refused before reaching the model — chat fails with a generic error. NOT a bot token or API key. Restart the container (it re-reads its config on boot); if it recurs, redeploy."
-  grep -qiE 'Discovery attempt failed: TimeoutError' <<< "$logs\" \
+  grep -qiE 'Discovery attempt failed: TimeoutError' <<< "$logs" \
     && em "ISSUE|P2|$H|$agent|Model-provider discovery timeout|A provider (e.g. venice) discovery is timing out; fallback may be impaired."
-  grep -qiE 'No servers configured' <<< "$logs\" \
+  grep -qiE 'No servers configured' <<< "$logs" \
     && em "ISSUE|P3|$H|$agent|mcp-bridge no servers|mcp-bridge loaded with no servers (log noise; harmless)."
-  grep -q 'terminal channel error' <<< "$logs\" \
+  grep -q 'terminal channel error' <<< "$logs" \
     && em "ISSUE|P1|$H|$agent|Channel paused on terminal error|Gateway circuit paused a channel (invalid credential — e.g. revoked bot token). Fix the credential; it re-probes hourly."
 
   # Tight-loop detector: log bytes written in the last hour (file size is
@@ -358,13 +371,79 @@ for cname in $(docker ps --format '{{.Names}}' | grep -- '-openclaw-gateway-1' 2
     em "ISSUE|P1|$H|$agent|Secrets SNAPSHOT reachable from container|Plaintext .bak/.tmp snapshots of the secrets file are visible inside the container: ${snaps}. These predate the backups-out-of-mount change (dashboard PR #373) or were written by an old dashboard build. Move them: mkdir -p /root/.openclaw/backups && mv /root/.openclaw/agents/${agent}/docker.env.bak* /root/.openclaw/agents/${agent}/docker.env.tmp* /root/.openclaw/backups/ 2>/dev/null" ;
   fi
 done
+# >>> config-lock (dashboard plan docs/plans/active/config-lock.md, K18)
+# The mark is the root-only docker.env line OPENCLAW_CONFIG_LOCKED=1, plus OPENCLAW_WORKSPACE_LOCKED=1 (or =keep-memory, for an
+# Agent that owns its MEMORY.md) when its instruction files are locked too, and OPENCLAW_CONFIG_LOCK=1
+# (which also reaches the gateway) when its plugins and allowed commands are locked. The probe runs as the Agent's
+# own user and only looks: it must never try a write, which would change a file on a broken lock.
+# The folder itself is writable on purpose; what protects a file is root as its owner, no write for
+# others, and a root-owned sticky folder around it.
+CONFIG_LOCK_PROBE='
+  R="${CONFIG_LOCK_ROOT:-/home/node/.openclaw}"
+  want() { # path, owner, mode...
+    p="$1"; o="$2"; shift 2
+    [ -L "$p" ] && { echo "$p is a symlink"; return; }
+    s=$(stat -c "%u %a" "$p" 2>/dev/null) || { echo "$p is missing"; return; }
+    for m in "$@"; do [ "$s" = "$o $m" ] && return; done
+    echo "$p is owner:mode $(echo "$s" | tr " " ":")"
+  }
+  want "$R" 0 1775
+  want "$R/openclaw.json" 0 640
+  want "$R/.env" 0 640
+  want "$R/hooks" 0 755
+  if [ "$2" = 1 ]; then # stage 2: the allowed commands and the plugins are root'"'"'s too
+    want "$R/exec-approvals.json" 0 640
+    want "$R/extensions" 0 755
+    find "$R/extensions" ! -type l \( ! -uid 0 -o -perm /022 \) 2>/dev/null | head -3 | sed "s/$/ is not only root'"'"'s/"
+  fi
+  if [ -n "$1" ] && [ "$1" != 0 ]; then
+    W="$R/workspace"
+    want "$W" 0 1775
+    want "$W/skills" 0 755
+    for f in AGENTS SOUL TOOLS IDENTITY USER HEARTBEAT BOOTSTRAP MEMORY; do
+      [ "$f" = MEMORY ] && [ "$1" = keep-memory ] && continue
+      want "$W/$f.md" 0 644
+    done
+    want "$W/memory.md" 0 644
+  fi
+  echo PROBED'
+for cname in $(docker ps --format '{{.Names}}' | grep -- '-openclaw-gateway-1' 2>/dev/null); do
+  agent="${cname%-openclaw-gateway-1}"
+  lenv="${CONFIG_LOCK_AGENTS:-/root/.openclaw/agents}/${agent}/docker.env"
+  grep -qx 'OPENCLAW_CONFIG_LOCKED=1' "$lenv" 2>/dev/null || continue
+  lws=$(sed -n 's/^OPENCLAW_WORKSPACE_LOCKED=//p' "$lenv" | tail -1)
+  lst2=$(sed -n 's/^OPENCLAW_CONFIG_LOCK=//p' "$lenv" | tail -1)
+  lout=$(docker exec -u 1000 "$cname" sh -c "$CONFIG_LOCK_PROBE" probe "$lws" "$lst2" 2>/dev/null)
+  case "$lout" in
+    PROBED) ;;  # healthy
+    *PROBED)
+      lbad=$(sed '/^PROBED$/d' <<< "$lout" | tr '\n' ';' | tr '|' ' ')
+      em "ISSUE|P1|$H|$agent|Config lock is broken|This Agent is marked as locked, but it can change or replace a locked file: ${lbad} Something wrote there without keeping the owner. Check who changed the config before you lock it again: the lock keeps what is there. Then lock it from the dashboard." ;;
+    *)
+      em "ISSUE|P2|$H|$agent|Config lock probe failed|docker exec could not look at the locked files of ${cname}, so nothing says whether the lock holds." ;;
+  esac
+done
+# <<< config-lock
 # Invariant 17 precondition: the compose file itself still carries the shadow.
 if ! grep -q "empty.env:/home/node/.openclaw/docker.env:ro" /opt/openclaw/docker-compose.yml 2>/dev/null; then
   em "ISSUE|P1|$H|host|Compose file lost the secrets shadow line|/opt/openclaw/docker-compose.yml no longer mounts empty.env over docker.env. Every agent recreated from it will see its real secrets. Reconcile /opt/openclaw to the repo compose (which carries the line for both services)."
 fi
-if [ -s /opt/openclaw/empty.env ] 2>/dev/null; then
-  em "ISSUE|P1|$H|host|Shadow source file is NOT empty|/opt/openclaw/empty.env has content; every container mounts it AS its secrets file, so its content is fleet-visible. Truncate it: : > /opt/openclaw/empty.env"
+# >>> shadow-source (OB-43): the mount source must be a regular, zero-byte, non-symlink file.
+# Missing = the next hand recreate makes docker create a DIRECTORY there and the container dies
+# at start. -L first: -d/-f/-s follow symlinks. SHADOW_SRC exists for the test only.
+_shadow="${SHADOW_SRC:-/opt/openclaw/empty.env}"
+if [ -L "$_shadow" ]; then
+  em "ISSUE|P1|$H|host|Shadow source is a symlink|$_shadow is a symlink; compose would mount whatever it points at as every agent's secrets file, and a repair could write through it. Replace it: rm $_shadow && install -m 444 /dev/null $_shadow"
+elif [ -d "$_shadow" ]; then
+  em "ISSUE|P1|$H|host|Shadow source is a DIRECTORY|$_shadow is a directory (docker creates one when the file is missing). Every container recreated now dies at start with 'not a directory'. Fix: rmdir $_shadow && install -m 444 /dev/null $_shadow"
+elif [ ! -e "$_shadow" ]; then
+  em "ISSUE|P1|$H|host|Shadow source file is MISSING|$_shadow does not exist. A dashboard deploy recreates it (dashboard#386) and deploy.sh refuses, but any other compose up makes docker create a directory there and the container dies at start. Fix: install -m 444 /dev/null $_shadow"
+elif [ ! -f "$_shadow" ]; then
+  em "ISSUE|P1|$H|host|Shadow source is not a regular file|$_shadow exists but is not a regular file. Replace it: rm $_shadow && install -m 444 /dev/null $_shadow"
+elif [ -s "$_shadow" ]; then
+  em "ISSUE|P1|$H|host|Shadow source file is NOT empty|$_shadow has content; every container mounts it AS its secrets file, so its content is fleet-visible. Truncate it: : > $_shadow"
 fi
+# <<< shadow-source
 
 # ── D3. GLOBAL HOST — Core APIs + file mode ──────────────────────────────────
 # /opt/openclaw/.env is the Global Host: the dashboard seeds every new Agent's
@@ -463,21 +542,133 @@ if ps.returncode != 0:
     print(f"ISSUE|P2|{H}|host|Env source check failed|docker ps exited {ps.returncode}, so no container was compared with its own docker.env on this host.")
 PYENV
 
+# ── D5. MOUNT SOURCES — every bind mount still has its host path ─────────────
+# A container keeps running after the host path it mounts is deleted: it holds
+# the old copy. At its next start docker cannot find the path, so it refuses to
+# start the container or mounts a new empty directory in its place. Seen on
+# DevAgents 2026-12-02: a stack was started from a git worktree, the worktree was
+# removed weeks later, nothing looked wrong, and at the next host reboot the
+# stack's proxy did not come back. Two findings, for EVERY container that is
+# running or that docker restarts by itself (restart policy always /
+# unless-stopped), gateways and everything else:
+#   P1  a bind source that no longer exists (the next start fails);
+#   P2  a bind source inside a linked git worktree (removing the worktree, which
+#       is routine, makes it the P1 above).
+# A linked worktree is a folder whose `.git` is a FILE pointing into
+# <repo>/.git/worktrees/. A repo's own checkout (a `.git` directory) is not
+# reported: it is not removed in a cleanup. Reads paths only, never file content.
+python3 - "$H" <<'PYMNT' || em "ISSUE|P2|$H|host|Mount source check crashed|The D5 block of the diagnostic exited with an error, so no container's bind mounts were checked on this host. Run it by hand to see why."
+import json, os, subprocess, sys
+
+H = sys.argv[1]
+SELF_START = ("always", "unless-stopped")
+
+
+def run(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True)
+
+
+def clean(s):
+    # a `|` or a newline would break the ISSUE line and the bug_list table
+    return str(s).replace("|", "?").replace("\n", " ")
+
+
+def worktree_of(path):
+    """The linked git worktree holding path, or None. Stops at the first .git on the way up."""
+    d = path if os.path.isdir(path) else os.path.dirname(path)
+    while True:
+        g = os.path.join(d, ".git")
+        if os.path.isdir(g):
+            return None
+        if os.path.isfile(g):
+            try:
+                with open(g, encoding="utf-8", errors="replace") as f:
+                    head = f.read(4096)
+            except OSError:
+                return None
+            return d if head.startswith("gitdir:") and "/worktrees/" in head else None
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
+
+
+def listed(paths):
+    paths = sorted(set(paths))
+    return ", ".join(clean(p) for p in paths[:3]) + (f" and {len(paths) - 3} more" if len(paths) > 3 else "")
+
+
+ps = run("docker", "ps", "-aq", "--no-trunc")
+ids = ps.stdout.split()
+found = []
+if ids:
+    try:
+        # exits 1 when a container went away since `ps`, and still prints the others
+        found = json.loads(run("docker", "inspect", *ids).stdout or "[]")
+    except ValueError:
+        found = []
+checked = 0
+for c in found:
+    name = clean((c.get("Name") or "?").lstrip("/"))
+    status = (c.get("State") or {}).get("Status") or "?"
+    policy = ((c.get("HostConfig") or {}).get("RestartPolicy") or {}).get("Name") or "no"
+    if status != "running" and policy not in SELF_START:
+        continue  # a stopped one-off: nothing starts it again
+    checked += 1
+    missing, in_tree = [], {}
+    for m in c.get("Mounts") or []:
+        src = m.get("Source")
+        if m.get("Type") != "bind" or not src:
+            continue
+        if not os.path.exists(src):
+            missing.append(src)
+            continue
+        tree = worktree_of(src)
+        if tree:
+            in_tree.setdefault(tree, []).append(src)
+    if missing:
+        print(f"ISSUE|P1|{H}|host|Container mounts a host path that no longer exists|{name} ({clean(status)}, restart policy {clean(policy)}) mounts {listed(missing)}, which is gone from the host. A running container still holds the old copy, but at its next start or a host reboot docker refuses to start it or mounts an empty directory in its place. Put the path back, or recreate the container from a folder that has it.")
+    for tree, srcs in sorted(in_tree.items()):
+        print(f"ISSUE|P2|{H}|host|Container mounts a path inside a git worktree|{name} mounts {listed(srcs)} from the worktree {clean(tree)}. Removing that worktree deletes the path under the container, and its next start fails. Run this stack from a folder that is not a worktree, then recreate the container.")
+whole = ps.returncode == 0 and len(found) == len(ids)
+print(f"METRIC|{H}|mount-sources|{checked} containers checked for missing or worktree bind-mount sources|{'ok' if whole else 'warn'}")
+if not whole:
+    print(f"ISSUE|P2|{H}|host|Mount source check failed|docker ps exited {ps.returncode} and docker inspect answered for {len(found)} of {len(ids)} containers, so some bind mounts were not checked on this host.")
+PYMNT
+
 em "METRIC|$H|reachable|yes|ok"
 REMOTE
 }
 
 # ── Run probes ───────────────────────────────────────────────────────────────
-TMP="$(mktemp "${TMPDIR:-/tmp}/agdiag.XXXXXX")"; trap 'rm -f "$TMP"' EXIT
+TMP="$(mktemp "${TMPDIR:-/tmp}/agdiag.XXXXXX")"; FAILS="$(mktemp "${TMPDIR:-/tmp}/agfails.XXXXXX")"; trap 'rm -f "$TMP" "$FAILS"' EXIT
 echo "AgentGlob fleet diagnostic — $(date '+%Y-%m-%d %H:%M:%S %Z')"
 echo "Hosts:$SELECT    log-window: ${LOG_SINCE}"
+[[ "$PRIVATE_OK" = 1 ]] \
+  || echo "ISSUE|P1|private|-|Private servers not checked|Hetzner could not be asked which Private servers exist, so none was scanned. Check the token on DevAgents (private_servers.py)." >>"$TMP"
 for h in $SELECT; do
   ip="$(host_ip "$h")"
   if [[ -z "$ip" ]]; then echo "ISSUE|P0|$h|-|Unknown host|No IP mapping for '$h'." >>"$TMP"; continue; fi
   out="$(remote_probe "$h" "$ip")"
-  if [[ -n "$out" ]]; then printf '%s\n' "$out" >>"$TMP"
+  if [[ -n "$out" ]]; then
+    printf '%s\n' "$out" >>"$TMP"
+    # `reachable` is the probe's LAST line. Without it the probe ended early (a script error, a
+    # timeout, a dropped connection) and every check after that point did not run. Its stderr is
+    # dropped, and the lines that did come back make the report look normal: from 2026-10-14 to
+    # 2026-12-04 a syntax error cut the probe after the server-health section on every host.
+    grep -q "^METRIC|$h|reachable|" <<< "$out" \
+      || echo "ISSUE|P0|$h|-|Scan stopped part-way|The probe on this host ended before its last line, so the checks after that point did NOT run and their silence means nothing. Run the probe by hand with its errors shown to see why." >>"$TMP"
+    # Failed model calls in the last 24 h: an Agent whose provider refuses it still looks healthy above.
+    fails="$(ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o HostKeyAlias="$(host_key_name "$h")" "root@${ip}" \
+      "HOST_NAME='${h}' timeout 300 python3 - collect" 2>/dev/null <"$SCRIPT_DIR/model_failures.py")"
+    grep '^MODELFAIL' <<< "$fails" >>"$FAILS"
+    grep -q "^MODELFAIL_END|$h$" <<< "$fails" \
+      || echo "ISSUE|P2|$h|-|Model failure scan did not finish|model_failures.py gave no last line on this host, so failed model calls there are not in this report." >>"$TMP"
   else echo "ISSUE|P0|$h|-|Host unreachable|SSH to ${ip} failed or returned nothing (down, overloaded, or key/network issue)." >>"$TMP"; fi
 done
+
+python3 "$SCRIPT_DIR/model_failures.py" report <"$FAILS" >>"$TMP" \
+  || echo "ISSUE|P2|-|-|Model failure report failed|model_failures.py report exited with an error, so failed model calls are not in this report." >>"$TMP"
 
 # ── Merge model-connectivity issues (state file from models_connectivity_check.sh,
 #    run by cron at 05:50; ignored when stale > 6 h) ───────────────────────────

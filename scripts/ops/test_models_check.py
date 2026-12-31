@@ -6,7 +6,9 @@ review finding they pin ("r1 F2" = Codex round 1, finding 2). The probe tests ru
 source against a temp directory, a stub `docker` and a fake urlopen that records every call.
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -108,7 +110,7 @@ class Findings(unittest.TestCase):
         self.assertEqual([(i.agent, i.title) for i in pri(issues, "P1")], [("jojo", "Model no longer offered")])
         self.assertIn("openai-codex/gpt-5.5", pri(issues, "P1")[0].detail)
         self.assertEqual(len(pri(issues, "P2")), 1)
-        self.assertIn("venice/grok-41-fast", pri(issues, "P2")[0].detail)
+        self.assertEqual(pri(issues, "P2")[0].agent, "venice/grok-41-fast")
         self.assertTrue(any("jojo" in i.detail and "401" in i.detail for i in pri(issues, "P3")))
         self.assertEqual(sorted(push), [A])
 
@@ -139,14 +141,14 @@ class Findings(unittest.TestCase):
     def test_191_r3_a_multi_agent_config_is_never_judged(self):
         s = survey(agents={"multi": [("agents.defaults.model.primary", "openai-codex/gpt-5.5"),
                                      ("agents.list[0].model", "openai/gpt-4o"),
-                                     ("agents.list[1].model", "venice/gone")]},
+                                     ("agents.list[1].model", "openrouter/gone")]},
                    accts={"multi": {A}}, keys={"multi": K1},
                    lists={("openai-codex", A): ["gpt-6-luna"], ("openai", K1): ["o3"]}, multi=["multi"])
         issues, _, _, _ = mc.analyse([s], PUBLIC_OK, {}, [])
         # its OpenAI/ChatGPT refs are not judged; a public-list ref (Venice) still is
         self.assertEqual([(i.pri, i.title) for i in issues if i.agent == "multi"],
                          [("P1", "Model no longer offered"), ("P3", "OpenAI/ChatGPT models not checked")])
-        self.assertIn("venice/gone", pri(issues, "P1")[0].detail)  # agents.list[1].model is that entry's primary
+        self.assertIn("openrouter/gone", pri(issues, "P1")[0].detail)  # agents.list[1].model is that entry's primary
 
     def test_191_r4_F2_offered_by_only_some_credentials_is_P2_not_healthy(self):
         s = survey(agents={"two": [("agents.defaults.model.primary", "openai-codex/x"),
@@ -199,6 +201,69 @@ class Findings(unittest.TestCase):
         self.assertFalse(pri(issues, "P1"))
 
 
+    def test_191_r8_F1_openrouter_auto_is_a_router_and_never_an_alarm(self):
+        s = survey(agents={"bot": [("agents.defaults.model.primary", "openrouter/auto")]})
+        for public in (PUBLIC_OK, {**PUBLIC_OK, "openrouter": (None, "HTTPError")}):
+            self.assertEqual([i.line() for i in mc.analyse([s], public, {}, [])[0]], [])
+        # Any other id that is gone from the list is still reported.
+        s = survey(agents={"bot": [("agents.defaults.model.primary", "openrouter/x-ai/gone")]})
+        self.assertEqual(len(pri(mc.analyse([s], PUBLIC_OK, {}, [])[0], "P1")), 1)
+
+    def test_a_model_venice_took_off_its_list_is_one_P2_never_P1(self):
+        gone = "venice/qwen3-5-9b"
+        s = survey(agents={"one": [("agents.defaults.model.primary", gone)],
+                           "two": [("agents.defaults.model.fallbacks[0]", gone)]})
+        issues = mc.analyse([s], PUBLIC_OK, {}, [])[0]
+        self.assertEqual([(i.pri, i.agent) for i in issues if i.pri != "P3"], [("P2", gone)])
+        self.assertIn("eu/one (main), eu/two (other)", issues[0].detail)
+
+    def test_a_used_up_limit_or_an_empty_credit_is_never_a_retired_model(self):
+        for code in ("429", "402", "403"):
+            s = survey(agents={"bot": [("agents.defaults.model.primary", "openai-codex/gpt-6-luna")],
+                               "key": [("agents.defaults.model.primary", "openai/gpt-6")]},
+                       accts={"bot": {A}}, keys={"key": K1},
+                       unverified={("openai-codex", A): code, ("openai", K1): code})
+            issues = mc.analyse([s], {**PUBLIC_OK, "openrouter": (None, code)}, {}, [])[0]
+            self.assertEqual({i.pri for i in issues}, {"P3"}, code)
+
+
+class PrivateServers(unittest.TestCase):
+    def run_main(self, listing, *extra):
+        """main() with a fake Hetzner and no network → (hosts surveyed, stderr)."""
+        seen = []
+        saved = (mc.private_servers.private_servers, mc.survey_host, mc.read_public, mc.curated_openai_ids, dict(mc.HOSTS))
+        mc.private_servers.private_servers = listing
+        mc.survey_host = lambda h: (seen.append((h, mc.HOSTS[h])), survey(host=h))[1]
+        mc.read_public = lambda url: (["m"], "")
+        mc.curated_openai_ids = lambda repo: ["gpt-4o"]
+        err = io.StringIO()
+        try:
+            with tempfile.TemporaryDirectory() as d, contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                args = [x for n in ("report", "issues", "state") for x in (f"--{n}", os.path.join(d, n))]
+                self.assertEqual(mc.main([*args, "--no-post", *extra]), 0)
+        finally:
+            mc.private_servers.private_servers, mc.survey_host, mc.read_public, mc.curated_openai_ids = saved[:4]
+            mc.HOSTS.clear()
+            mc.HOSTS.update(saved[4])
+        return sorted(seen), err.getvalue()
+
+    def test_private_servers_are_checked_with_the_others(self):
+        seen, _ = self.run_main(lambda: {"ps-" + "a" * 16: "192.0.2.7"})
+        self.assertEqual([h for h, _ in seen], ["dev", "eu", "ps-" + "a" * 16, "team1", "us"])
+        self.assertIn(("ps-" + "a" * 16, "192.0.2.7"), seen)
+
+    def test_hetzner_down_leaves_the_other_servers_checked(self):
+        def down():
+            raise OSError("secret-detail")
+        seen, err = self.run_main(down)
+        self.assertEqual([h for h, _ in seen], ["dev", "eu", "team1", "us"])
+        self.assertIn("Private servers not listed: OSError", err)
+        self.assertNotIn("secret-detail", err)
+
+    def test_hosts_still_narrows_the_run(self):
+        self.assertEqual([h for h, _ in self.run_main(lambda: {}, "--hosts", "dev")[0]], ["dev"])
+
+
 class HostErrors(unittest.TestCase):
     def test_191_r1_F2_a_failed_docker_ps_is_a_P2_not_zero_agents(self):
         s = mc.parse_probe("us", "HOSTERR|docker ps exit 1: Cannot connect to the Docker daemon")
@@ -211,8 +276,9 @@ class TimeBudget(unittest.TestCase):
     def test_191_r7_F1_the_worst_case_fits_inside_the_wrapper(self):
         with open(os.path.join(HERE, "deps-audit-cron.sh"), encoding="utf-8") as f:
             wrapper = int(re.search(r"timeout (\d+) python3 \"\$MODELS_CHECK\"", f.read()).group(1))
-        # parallel survey (+ the dashboard list) → posting stops at the deadline → files written
-        self.assertLess(max(mc.SURVEY_TIMEOUT_S, 30), mc.POST_DEADLINE_S)
+        # Hetzner's Private servers (20 s, one page) → parallel survey (+ the dashboard list) →
+        # posting stops at the deadline → files written
+        self.assertLess(20 + max(mc.SURVEY_TIMEOUT_S, 30), mc.POST_DEADLINE_S)
         self.assertLessEqual(mc.POST_DEADLINE_S + 30, wrapper)  # 30 s: the last POST's own timeout cap
 
     def test_posting_stops_at_the_deadline(self):

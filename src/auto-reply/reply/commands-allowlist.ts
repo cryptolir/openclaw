@@ -3,6 +3,7 @@ import { resolveChannelConfigWrites } from "../../channels/plugins/config-writes
 import { listPairingChannels } from "../../channels/plugins/pairing.js";
 import type { ChannelId } from "../../channels/plugins/types.js";
 import { normalizeChannelId } from "../../channels/registry.js";
+import { isConfigLockedError } from "../../config/config-lock.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import {
   readConfigFileSnapshot,
@@ -657,7 +658,14 @@ export const handleAllowlistCommand: CommandHandler = async (params, allowTextCo
           reply: { text: `⚠️ Config invalid after update (${issue.path}: ${issue.message}).` },
         };
       }
-      await writeConfigFile(validated.config);
+      try {
+        await writeConfigFile(validated.config);
+      } catch (err) {
+        if (isConfigLockedError(err)) {
+          return { shouldContinue: false, reply: { text: `⚠️ ${err.message}` } };
+        }
+        throw err;
+      }
     }
 
     if (!configChanged && !shouldTouchStore) {

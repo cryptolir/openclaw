@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { registerAgentRunContext, resetAgentRunContextForTest } from "../infra/agent-events.js";
+import { resolvePreferredOpenClawTmpDir } from "../infra/tmp-openclaw-dir.js";
 import {
   createAgentEventHandler,
   createChatRunState,
@@ -73,7 +73,9 @@ describe("agent event handler", () => {
   }
 
   async function createTinyPngFile() {
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-chat-media-"));
+    const tmpDir = await fs.mkdtemp(
+      path.join(resolvePreferredOpenClawTmpDir(), "openclaw-chat-media-"),
+    );
     const filePath = path.join(tmpDir, "dot.png");
     const pngB64 =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/woAAn8B9FD5fHAAAAAASUVORK5CYII=";

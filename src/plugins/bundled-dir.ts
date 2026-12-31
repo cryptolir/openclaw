@@ -1,9 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isConfigLockEnforced } from "../config/config-lock.js";
 
 export function resolveBundledPluginsDir(): string | undefined {
-  const override = process.env.OPENCLAW_BUNDLED_PLUGINS_DIR?.trim();
+  // Config lock: "bundled" skips the owner check, so a .env line must not say what is bundled.
+  const override = isConfigLockEnforced()
+    ? undefined
+    : process.env.OPENCLAW_BUNDLED_PLUGINS_DIR?.trim();
   if (override) {
     return override;
   }

@@ -15,6 +15,7 @@ import {
 import { VERSION } from "../version.js";
 import { DuplicateAgentDirError, findDuplicateAgentDirs } from "./agent-dirs.js";
 import { rotateConfigBackups } from "./backup-rotation.js";
+import { ConfigLockedError, isConfigLocked } from "./config-lock.js";
 import {
   applyCompactionDefaults,
   applyContextPruningDefaults,
@@ -999,6 +1000,10 @@ export function createConfigIO(overrides: ConfigIoDeps = {}) {
     );
 
     try {
+      // Before the temp file: it holds the gateway token, and a refused save must not leave one behind.
+      if (isConfigLocked(configPath, { fs: deps.fs })) {
+        throw new ConfigLockedError();
+      }
       await deps.fs.promises.writeFile(tmp, json, {
         encoding: "utf-8",
         mode: 0o600,
@@ -1017,7 +1022,14 @@ export function createConfigIO(overrides: ConfigIoDeps = {}) {
         const code = (err as { code?: string }).code;
         // Windows doesn't reliably support atomic replace via rename when dest exists.
         if (code === "EPERM" || code === "EEXIST") {
-          await deps.fs.promises.copyFile(tmp, configPath);
+          try {
+            await deps.fs.promises.copyFile(tmp, configPath);
+          } catch (copyErr) {
+            await deps.fs.promises.unlink(tmp).catch(() => {
+              // best-effort
+            });
+            throw copyErr;
+          }
           await deps.fs.promises.chmod(configPath, 0o600).catch(() => {
             // best-effort
           });

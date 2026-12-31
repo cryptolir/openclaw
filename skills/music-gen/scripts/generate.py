@@ -17,7 +17,12 @@ import time
 import urllib.error
 import urllib.request
 
-API_URL = "https://openrouter.ai/api/v1/chat/completions"
+# Guarded Agent (AgentGlob key guard): a fixed address, never one from a variable.
+API_URL = (
+    "http://openrouter.key-guard:8787/openrouter/chat/completions"
+    if os.environ.get("KEY_GUARD") == "1"
+    else "https://openrouter.ai/api/v1/chat/completions"
+)
 
 
 def main() -> None:

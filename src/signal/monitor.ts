@@ -5,6 +5,7 @@ import type { OpenClawConfig } from "../config/config.js";
 import { loadConfig } from "../config/config.js";
 import type { SignalReactionNotificationMode } from "../config/types.js";
 import { waitForTransportReady } from "../infra/transport-ready.js";
+import { sendMediaWithTextFallback } from "../media/media-text-fallback.js";
 import { saveMediaBuffer } from "../media/store.js";
 import { createNonExitingRuntime, type RuntimeEnv } from "../runtime.js";
 import { normalizeStringEntries } from "../shared/string-normalization.js";
@@ -228,18 +229,28 @@ async function deliverReplies(params: {
         });
       }
     } else {
-      let first = true;
-      for (const url of mediaList) {
-        const caption = first ? text : "";
-        first = false;
-        await sendMessageSignal(target, caption, {
-          baseUrl,
-          account,
-          mediaUrl: url,
-          maxBytes,
-          accountId,
-        });
-      }
+      await sendMediaWithTextFallback({
+        mediaUrls: mediaList,
+        text,
+        sendMedia: async (caption, url) => {
+          await sendMessageSignal(target, caption, {
+            baseUrl,
+            account,
+            mediaUrl: url,
+            maxBytes,
+            accountId,
+          });
+        },
+        // A file that may not be sent does not lose the text of the reply.
+        sendText: async (fallbackText) => {
+          for (const chunk of chunkTextWithMode(fallbackText, textLimit, chunkMode)) {
+            await sendMessageSignal(target, chunk, { baseUrl, account, maxBytes, accountId });
+          }
+        },
+        onMediaRefused: (_url, err) => {
+          runtime.error?.(`signal reply media skipped: ${String(err)}`);
+        },
+      });
     }
     runtime.log?.(`delivered reply to ${target}`);
   }

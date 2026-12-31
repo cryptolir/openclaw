@@ -54,6 +54,48 @@ describe("fetchRemoteMedia", () => {
     ).rejects.toThrow("exceeds maxBytes");
   });
 
+  it("reads only the start of an endless error body and cancels the rest", async () => {
+    const lookupFn = vi.fn(async () => [
+      { address: "93.184.216.34", family: 4 },
+    ]) as unknown as LookupFn;
+    let pulled = 0;
+    let cancelled = false;
+    const chunk = new TextEncoder().encode("x".repeat(1024));
+    // Never closes: an unbounded read would not return.
+    const endless = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulled += 1;
+          controller.enqueue(chunk);
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const fetchImpl = async () => new Response(endless, { status: 500, statusText: "Oops" });
+
+    await expect(
+      fetchRemoteMedia({ url: "https://example.com/file.bin", fetchImpl, lookupFn }),
+    ).rejects.toThrow(/HTTP 500 Oops; body: x{200}…$/);
+    expect(cancelled).toBe(true);
+    // 8 KB cap in 1 KB chunks, plus at most a little read-ahead.
+    expect(pulled).toBeLessThanOrEqual(10);
+  });
+
+  it("keeps a short error body in the message", async () => {
+    const lookupFn = vi.fn(async () => [
+      { address: "93.184.216.34", family: 4 },
+    ]) as unknown as LookupFn;
+    const fetchImpl = async () =>
+      new Response(makeStream([new TextEncoder().encode("not  found\n")]), { status: 404 });
+
+    await expect(
+      fetchRemoteMedia({ url: "https://example.com/file.bin", fetchImpl, lookupFn }),
+    ).rejects.toThrow("HTTP 404; body: not found");
+  });
+
   it("blocks private IP literals before fetching", async () => {
     const fetchImpl = vi.fn();
     await expect(

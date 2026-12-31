@@ -4,6 +4,14 @@ services:
     environment:
       HOME: /home/node
       TERM: xterm-256color
+      # Config lock (dashboard plan docs/plans/active/config-lock.md, K9): the gateway loads .env files the
+      # Agent can write (/app/.env, ~/.openclaw/.env), and a value set here wins over them. Without
+      # these two, one line there would point the gateway at another config.
+      OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
+      OPENCLAW_STATE_DIR: /home/node/.openclaw
+      # Config lock stage 2 (K11): 1 = load only plugins that root owns. The dashboard sets it in docker.env
+      # when it locks the Agent. Named here even when empty, so no .env file can set it.
+      OPENCLAW_CONFIG_LOCK: ${OPENCLAW_CONFIG_LOCK:-}
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN}
       OPENCLAW_SKIP_BROWSER_CONTROL_SERVER: ${OPENCLAW_SKIP_BROWSER_CONTROL_SERVER:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
@@ -11,6 +19,9 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       BRAVE_API_KEY: ${BRAVE_API_KEY}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY}
+      # Key guard (dashboard plan docs/plans/active/key-guard.md): "1" only on a guarded Agent, whose
+      # five keys above are stand-ins. Empty = off, the provider's own address is used.
+      KEY_GUARD: ${KEY_GUARD:-}
       PYTHIA_BASE_PRIVATE_KEY: ${PYTHIA_BASE_PRIVATE_KEY}
       CLAUDE_AI_SESSION_KEY: ${CLAUDE_AI_SESSION_KEY}
       CLAUDE_WEB_SESSION_KEY: ${CLAUDE_WEB_SESSION_KEY}
@@ -40,6 +51,11 @@ services:
       # the skill at all.
       GCAL_RUNTIME_URL: ${GCAL_RUNTIME_URL:-}
       GCAL_RUNTIME_TOKEN: ${GCAL_RUNTIME_TOKEN:-}
+      # Document processing (dashboard Tools -> Capabilities). Per-agent key for the
+      # dashboard's document runtime routes; revoked the instant the row is turned off.
+      # Same allowlist rule: a per-agent docker.env key reaches the container ONLY if listed.
+      DOCPROC_RUNTIME_URL: ${DOCPROC_RUNTIME_URL:-}
+      DOCPROC_RUNTIME_TOKEN: ${DOCPROC_RUNTIME_TOKEN:-}
       # here.now publishing/Drive key (dashboard Tools -> Core API Keys).
       # Same allowlist rule as the GMAIL_*/GCAL_* keys above: with no env_file,
       # a per-agent docker.env key reaches the container ONLY if listed here.
@@ -71,6 +87,15 @@ services:
       # §2.5): a SEPARATE write key (tickets + contacts) under its own name, so a read-only Agent
       # never holds it under HUBSPOT_TOKEN. Same allowlist rule: empty for every other agent.
       HUBSPOT_TICKETS_TOKEN: ${HUBSPOT_TICKETS_TOKEN:-}
+      # videoman's lip-sync (fal.ai, the short-character-video skill). The dashboard names it FAL_API
+      # (Skill API keys). Same allowlist rule: a docker.env key reaches the container only if listed
+      # here; empty for every other agent. It was added by hand on 1stClaw on 2026-08-31 and lost
+      # when this file was re-copied on 2026-10-26.
+      FAL_API: ${FAL_API:-}
+      # social-bob's read-only GitHub key for eyloni/dexigo-solar (dashboard Secrets tab).
+      # Same allowlist rule: a docker.env key reaches the container only if listed here;
+      # empty for every other agent.
+      GITHUB_DEXIGO_SOLAR: ${GITHUB_DEXIGO_SOLAR:-}
       # EXA_API_KEY is the scout's company finder (exa-search skill). Read-only: the script it
       # backs has one hardcoded endpoint and no verb that writes or looks a person up. The name is
       # the one the dashboard's Secrets tab suggests, and the skill's `requires.env` gates on it
@@ -105,6 +130,15 @@ services:
       # native-off heap/memory values in the plan's Rollback table: the old loader cannot boot
       # under the default 768 heap cap.
       JITI_TRY_NATIVE: ${OPENCLAW_JITI_TRY_NATIVE:-1}
+    # Key guard: names of the guard on this server's internal Docker address. One name per provider.
+    # They open nothing by themselves: without a valid stand-in key the guard refuses.
+    extra_hosts:
+      - "key-guard:host-gateway"
+      - "venice.key-guard:host-gateway"
+      - "openrouter.key-guard:host-gateway"
+      - "openai.key-guard:host-gateway"
+      - "brave.key-guard:host-gateway"
+      - "elevenlabs.key-guard:host-gateway"
     volumes:
       - ${OPENCLAW_CONFIG_DIR}:/home/node/.openclaw
       - ${OPENCLAW_WORKSPACE_DIR}:/home/node/.openclaw/workspace
@@ -149,6 +183,12 @@ services:
     environment:
       HOME: /home/node
       TERM: xterm-256color
+      # Config lock (dashboard plan docs/plans/active/config-lock.md, K9): the gateway loads .env files the
+      # Agent can write (/app/.env, ~/.openclaw/.env), and a value set here wins over them. Without
+      # these two, one line there would point the gateway at another config.
+      OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
+      OPENCLAW_STATE_DIR: /home/node/.openclaw
+      OPENCLAW_CONFIG_LOCK: ${OPENCLAW_CONFIG_LOCK:-}
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN}
       OPENCLAW_SKIP_BROWSER_CONTROL_SERVER: ${OPENCLAW_SKIP_BROWSER_CONTROL_SERVER:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
@@ -156,6 +196,9 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
       BRAVE_API_KEY: ${BRAVE_API_KEY}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY}
+      # Key guard (dashboard plan docs/plans/active/key-guard.md): "1" only on a guarded Agent, whose
+      # five keys above are stand-ins. Empty = off, the provider's own address is used.
+      KEY_GUARD: ${KEY_GUARD:-}
       PYTHIA_BASE_PRIVATE_KEY: ${PYTHIA_BASE_PRIVATE_KEY}
       BROWSER: echo
       CLAUDE_AI_SESSION_KEY: ${CLAUDE_AI_SESSION_KEY}
@@ -186,6 +229,11 @@ services:
       # the skill at all.
       GCAL_RUNTIME_URL: ${GCAL_RUNTIME_URL:-}
       GCAL_RUNTIME_TOKEN: ${GCAL_RUNTIME_TOKEN:-}
+      # Document processing (dashboard Tools -> Capabilities). Per-agent key for the
+      # dashboard's document runtime routes; revoked the instant the row is turned off.
+      # Same allowlist rule: a per-agent docker.env key reaches the container ONLY if listed.
+      DOCPROC_RUNTIME_URL: ${DOCPROC_RUNTIME_URL:-}
+      DOCPROC_RUNTIME_TOKEN: ${DOCPROC_RUNTIME_TOKEN:-}
       # here.now publishing/Drive key (dashboard Tools -> Core API Keys).
       # Same allowlist rule as the GMAIL_*/GCAL_* keys above: with no env_file,
       # a per-agent docker.env key reaches the container ONLY if listed here.
@@ -217,6 +265,15 @@ services:
       # §2.5): a SEPARATE write key (tickets + contacts) under its own name, so a read-only Agent
       # never holds it under HUBSPOT_TOKEN. Same allowlist rule: empty for every other agent.
       HUBSPOT_TICKETS_TOKEN: ${HUBSPOT_TICKETS_TOKEN:-}
+      # videoman's lip-sync (fal.ai, the short-character-video skill). The dashboard names it FAL_API
+      # (Skill API keys). Same allowlist rule: a docker.env key reaches the container only if listed
+      # here; empty for every other agent. It was added by hand on 1stClaw on 2026-08-31 and lost
+      # when this file was re-copied on 2026-10-26.
+      FAL_API: ${FAL_API:-}
+      # social-bob's read-only GitHub key for eyloni/dexigo-solar (dashboard Secrets tab).
+      # Same allowlist rule: a docker.env key reaches the container only if listed here;
+      # empty for every other agent.
+      GITHUB_DEXIGO_SOLAR: ${GITHUB_DEXIGO_SOLAR:-}
       # EXA_API_KEY is the scout's company finder (exa-search skill). Read-only: the script it
       # backs has one hardcoded endpoint and no verb that writes or looks a person up. The name is
       # the one the dashboard's Secrets tab suggests, and the skill's `requires.env` gates on it
@@ -244,6 +301,15 @@ services:
       DEBOUNCE_API_KEY: ${DEBOUNCE_API_KEY:-}
       APIFY_TOKEN: ${APIFY_TOKEN:-}
       LEMLIST_API_KEY: ${LEMLIST_API_KEY:-}
+    # Key guard: names of the guard on this server's internal Docker address. One name per provider.
+    # They open nothing by themselves: without a valid stand-in key the guard refuses.
+    extra_hosts:
+      - "key-guard:host-gateway"
+      - "venice.key-guard:host-gateway"
+      - "openrouter.key-guard:host-gateway"
+      - "openai.key-guard:host-gateway"
+      - "brave.key-guard:host-gateway"
+      - "elevenlabs.key-guard:host-gateway"
     volumes:
       - ${OPENCLAW_CONFIG_DIR}:/home/node/.openclaw
       - ${OPENCLAW_WORKSPACE_DIR}:/home/node/.openclaw/workspace

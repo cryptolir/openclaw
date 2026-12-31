@@ -117,6 +117,11 @@ export type MsgContext = {
   Surface?: string;
   WasMentioned?: boolean;
   CommandAuthorized?: boolean;
+  /**
+   * Hard off for chat commands and inline directives on this message. Wins over
+   * `CommandAuthorized` and over `commands.allowFrom`.
+   */
+  CommandsDenied?: boolean;
   CommandSource?: "text" | "native";
   CommandTargetSessionKey?: string;
   /** Gateway client scopes when the message originates from the gateway. */

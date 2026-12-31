@@ -48,6 +48,7 @@ export function createSessionsListTool(opts?: {
       const visibility = resolveEffectiveSessionToolsVisibility({
         cfg,
         sandboxed: opts?.sandboxed === true,
+        requesterSessionKey: opts?.agentSessionKey,
       });
 
       const kindsRaw = readStringArrayParam(params, "kinds")?.map((value) =>

@@ -68,7 +68,18 @@ else
 fi
 
 echo "==> Verify installed version"
-INSTALLED_VERSION="$(openclaw --version 2>/dev/null | head -n 1 | tr -d '\r')"
+# `--version` prints "OpenClaw 2026.12.2 (8c9b2cb)" on current builds and the bare number on
+# older ones. Compare the number only (the pattern upstream's extract_openclaw_semver uses).
+extract_semver() {
+  local raw="${1:-}"
+  raw="${raw//$'\r'/}"
+  if [[ "$raw" =~ v?([0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z.-]+)?) ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+  fi
+}
+INSTALLED_RAW="$(openclaw --version 2>/dev/null | head -n 1 | tr -d '\r')"
+INSTALLED_VERSION="$(extract_semver "$INSTALLED_RAW")"
+echo "version output: $INSTALLED_RAW"
 echo "installed=$INSTALLED_VERSION expected=$EXPECTED_VERSION"
 if [[ "$INSTALLED_VERSION" != "$EXPECTED_VERSION" ]]; then
   echo "ERROR: expected openclaw@$EXPECTED_VERSION, got openclaw@$INSTALLED_VERSION" >&2

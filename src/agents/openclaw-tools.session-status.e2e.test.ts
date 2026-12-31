@@ -213,6 +213,67 @@ describe("session_status tool", () => {
     expect(details.sessionKey).toBe("main");
   });
 
+  it("lets an end-user chat session read only its own status", async () => {
+    resetSessionStore({
+      "agent:main:anon:visitor1": { sessionId: "s-visitor1", updatedAt: 10 },
+      "agent:main:anon:visitor2": { sessionId: "s-visitor2", updatedAt: 20 },
+      "agent:main:app:ns:user1:conv1": { sessionId: "s-app1", updatedAt: 30 },
+      "agent:main:main": { sessionId: "s-main", updatedAt: 40 },
+    });
+
+    for (const caller of ["agent:main:anon:visitor1", "agent:main:app:ns:user1:conv1"]) {
+      const tool = getSessionStatusTool(caller);
+      const own = await tool.execute("call-own", {});
+      expect((own.details as { ok?: boolean; sessionKey?: string }).sessionKey).toBe(caller);
+      const ownNamed = await tool.execute("call-own-named", { sessionKey: caller });
+      expect((ownNamed.details as { sessionKey?: string }).sessionKey).toBe(caller);
+      const ownBare = await tool.execute("call-own-bare", {
+        sessionKey: caller.replace("agent:main:", ""),
+      });
+      expect((ownBare.details as { sessionKey?: string }).sessionKey).toBe(caller);
+
+      for (const other of [
+        "agent:main:anon:visitor2",
+        "anon:visitor2",
+        "agent:main:main",
+        "main",
+        "s-visitor2",
+        "no-such-session",
+      ]) {
+        // Another session's key is ignored: the answer is for the caller's own session.
+        const result = await tool.execute("call-other", { sessionKey: other });
+        expect((result.details as { sessionKey?: string }).sessionKey, other).toBe(caller);
+        expect(JSON.stringify(result), other).not.toContain("s-visitor2");
+        expect(JSON.stringify(result), other).not.toContain("s-main");
+      }
+    }
+  });
+
+  it("does not let an end-user chat session set a model", async () => {
+    resetSessionStore({
+      "agent:main:anon:visitor1": { sessionId: "s-visitor1", updatedAt: 10 },
+    });
+    const tool = getSessionStatusTool("agent:main:anon:visitor1");
+    for (const model of ["anthropic/claude-sonnet-4-5", "default"]) {
+      await expect(tool.execute("call-model", { model })).rejects.toThrow(
+        "The model cannot be changed from this session.",
+      );
+    }
+    expect(updateSessionStoreMock).not.toHaveBeenCalled();
+  });
+
+  it("still lets an operator session name another session and set a model", async () => {
+    resetSessionStore({
+      "agent:main:main": { sessionId: "s-main", updatedAt: 10 },
+      "agent:main:anon:visitor1": { sessionId: "s-visitor1", updatedAt: 20 },
+    });
+    const tool = getSessionStatusTool("agent:main:main");
+    const other = await tool.execute("call-other", { sessionKey: "agent:main:anon:visitor1" });
+    expect((other.details as { sessionKey?: string }).sessionKey).toBe("agent:main:anon:visitor1");
+    await tool.execute("call-model", { model: "anthropic/claude-sonnet-4-5" });
+    expect(updateSessionStoreMock).toHaveBeenCalled();
+  });
+
   it("resets per-session model override via model=default", async () => {
     resetSessionStore({
       main: {

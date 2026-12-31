@@ -252,16 +252,32 @@ export async function resolveReplyDirectives(params: {
       }
     }
   }
+  // A message with commands switched off carries no directive at all: the
+  // words are still cut from the text, and nothing they ask for is applied.
+  if (ctx.CommandsDenied === true) {
+    parsedDirectives = clearInlineDirectives(parsedDirectives.cleaned);
+  }
+  // Without command rights the levels go with their flags, so a level named in
+  // the message is not used for this run either.
   let directives = commandAuthorized
     ? parsedDirectives
     : {
         ...parsedDirectives,
         hasThinkDirective: false,
+        thinkLevel: undefined,
+        rawThinkLevel: undefined,
         hasVerboseDirective: false,
+        verboseLevel: undefined,
+        rawVerboseLevel: undefined,
         hasReasoningDirective: false,
+        reasoningLevel: undefined,
+        rawReasoningLevel: undefined,
         hasStatusDirective: false,
         hasModelDirective: false,
+        rawModelDirective: undefined,
+        rawModelProfile: undefined,
         hasQueueDirective: false,
+        queueMode: undefined,
         queueReset: false,
       };
   const existingBody = sessionCtx.BodyStripped ?? sessionCtx.Body ?? "";
