@@ -83,3 +83,4 @@ jobs:
           python3 scripts/ops/test_model_failures.py
           python3 scripts/ops/test_provision_env_mode.py
           python3 scripts/ops/test_deploy_key_guard.py
+          python3 scripts/ops/test_models_check.py
