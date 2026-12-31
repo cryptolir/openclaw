@@ -411,7 +411,7 @@ class PhaseC(unittest.TestCase):
     def run_block(self, stub_exit, old_issues=None, doc="x"):
         with open(os.path.join(HERE, "deps-audit-cron.sh"), encoding="utf-8") as f:
             src = f.read()
-        block = src[src.index("# ── Phase C — versions"):src.index("# ── Emit + state files")]
+        block = src[src.index("# ── Phase C — versions"):src.index("# ── Phase D — its result")]
         with tempfile.TemporaryDirectory() as d:
             stub = os.path.join(d, "stub.py")
             with open(stub, "w") as f:
@@ -576,7 +576,7 @@ class LinkedIn(unittest.TestCase):
     def test_the_audit_passes_the_dashboard_checkout(self):
         with open(os.path.join(HERE, "deps-audit-cron.sh"), encoding="utf-8") as f:
             src = f.read()
-        block = src[src.index("# ── Phase C — versions"):src.index("# ── Emit + state files")]
+        block = src[src.index("# ── Phase C — versions"):src.index("# ── Phase D — its result")]
         self.assertIn('--dash-repo "${DASH_REPO:-}"', block)
 
 # ── Hermes: X.Y.Z only, the 7-day rule, the picker pin (dashboard plan hermes-upgrade-and-sync, G1) ──
