@@ -384,11 +384,13 @@ exec(compile(src, "probe", "exec"), {"__name__": "__main__"})
 
 CODEX_URL = "https://chatgpt.com/backend-api/codex/models"
 OPENAI_URL = "https://api.openai.com/v1/models"
+GUARD_URL = "http://172.17.0.1:8787/openai/models"
 
 
 class RealProbe(unittest.TestCase):
     def run_probe(self, profiles_by_agent, answers, global_key="sk-GLOBALKEY-xyz", docker_exit=0,
-                  order=None, agents_list=None, providers=None, raw_config=None, exec_json=None, auth_cfg=None):
+                  order=None, agents_list=None, providers=None, raw_config=None, exec_json=None, auth_cfg=None,
+                  own_key=None):
         tmp = tempfile.mkdtemp()
         agents = os.path.join(tmp, "agents")
         for name, profiles in profiles_by_agent.items():
@@ -402,6 +404,9 @@ class RealProbe(unittest.TestCase):
                        **({"models": {"providers": providers}} if providers else {}),
                        **({"auth": auth_cfg} if auth_cfg else {})}
                 f.write(raw_config if raw_config is not None else json.dumps(doc))
+            if own_key:
+                with open(os.path.join(base, "docker.env"), "w") as f:
+                    f.write(f"OPENAI_API_KEY={own_key}\n")
             with open(os.path.join(base, "agents/main/agent/auth-profiles.json"), "w") as f:
                 json.dump({"profiles": profiles, **({"order": order} if order is not None else {})}, f)
         env_file = os.path.join(tmp, "global.env")
@@ -590,6 +595,21 @@ class RealProbe(unittest.TestCase):
         self.assertIn("sk-CONFIG-ENV", sent)
         self.assertNotIn("sk-GLOBALKEY-xyz", sent)  # the config env beats the host global
         self.assertNotIn("sk-CONFIG-ENV", out)
+
+    def test_a_key_guard_stand_in_is_read_through_the_guard_never_sent_to_openai(self):
+        # 2027-01-01: a stand-in went to OpenAI, whose 401 read as a refused key.
+        stand_in = "agkg_" + "A" * 43
+        out, calls = self.run_probe({"bot": {}}, {GUARD_URL: {"data": [{"id": "gpt-4o"}]}}, own_key=stand_in)
+        s = mc.parse_probe("dev", out)
+        self.assertEqual([c["url"] for c in calls], [GUARD_URL])
+        self.assertEqual({k.lower(): v for k, v in calls[0]["headers"].items()}["host"], "openai.key-guard:8787")
+        self.assertEqual((len(s["read"]), s["unverified"]), (1, {}))
+        self.assertNotIn(stand_in, out)
+
+    def test_a_stand_in_the_guard_does_not_answer_is_unverified_and_still_never_sent_to_openai(self):
+        out, calls = self.run_probe({"bot": {}}, {OPENAI_URL: {"data": [{"id": "gpt-4o"}]}}, own_key="agkg_damaged")
+        self.assertEqual([c["url"] for c in calls], [GUARD_URL])
+        self.assertEqual(len(mc.parse_probe("dev", out)["unverified"]), 1)
 
     def test_191_r1_F2_docker_ps_failing_reports_a_host_error(self):
         out, _ = self.run_probe({"bot": {}}, {OPENAI_URL: {"data": [{"id": "gpt-4o"}]}}, docker_exit=1)
