@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
 
 const DEFAULT_GRACE_MS = 3000;
 const MAX_GRACE_MS = 60_000;
@@ -43,11 +44,78 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
+type Proc = { pid: number; ppid: number; group: number; started: string };
+
+function readProc(pid: number): Proc | null {
+  try {
+    // The name (field 2) may hold spaces and brackets: count from behind it.
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const f = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    return { pid, ppid: Number(f[1]), group: Number(f[2]), started: f[19] };
+  } catch {
+    return null;
+  }
+}
+
+/** The process, its group (also when the process itself is gone) and everything they started, parents first. Linux only: empty without /proc. */
+function readTree(pid: number): Proc[] {
+  let all: Proc[] = [];
+  try {
+    all = readdirSync("/proc")
+      .filter((n) => /^\d+$/.test(n))
+      .flatMap((n) => readProc(Number(n)) ?? []);
+  } catch {
+    return [];
+  }
+  const tree = all.filter((p) => p.pid === pid || p.group === pid);
+  for (const parent of tree) {
+    tree.push(...all.filter((p) => p.ppid === parent.pid && !tree.includes(p)));
+  }
+  return tree;
+}
+
+function killEach(tree: Proc[], signal: NodeJS.Signals): void {
+  for (const p of tree) {
+    // Same start time: the number was not given to another program meanwhile.
+    if (readProc(p.pid)?.started !== p.started) {
+      continue;
+    }
+    try {
+      process.kill(p.pid, signal);
+    } catch {
+      // Already gone
+    }
+  }
+}
+
+/**
+ * AgentGlob: OpenShell refuses a signal to a process group (EPERM), and killing only the parent leaves its children
+ * running. Then they are stopped one by one.
+ * @returns the processes when the group was refused, else null: the caller goes on as usual
+ */
+export function killGroupRefused(pid: number, signal: NodeJS.Signals, err: unknown): Proc[] | null {
+  if ((err as NodeJS.ErrnoException)?.code !== "EPERM") {
+    return null;
+  }
+  const tree = readTree(pid);
+  if (tree.length === 0) {
+    return null;
+  }
+  killEach(tree, signal);
+  return tree;
+}
+
 function killProcessTreeUnix(pid: number, graceMs: number): void {
   // Step 1: Try graceful SIGTERM to process group
   try {
     process.kill(-pid, "SIGTERM");
-  } catch {
+  } catch (err) {
+    const tree = killGroupRefused(pid, "SIGTERM", err);
+    if (tree) {
+      // Read again: something may have been started since.
+      setTimeout(() => killEach([...tree, ...readTree(pid)], "SIGKILL"), graceMs).unref();
+      return;
+    }
     // Process group doesn't exist or we lack permission - try direct
     try {
       process.kill(pid, "SIGTERM");
