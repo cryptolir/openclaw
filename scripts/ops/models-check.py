@@ -76,6 +76,14 @@ PROBE_BODY = r'''
 CODEX_CLIENT_VERSION = "0.162.0"
 AGENTS = "/root/.openclaw/agents"
 PAGINATION_KEYS = ("has_more", "next", "next_page", "cursor", "next_cursor")
+# Behind the key guard (dashboard docs/plans/active/key-guard.md) an Agent holds a stand-in, agkg_...:
+# no provider knows it, so its list is read through the guard on this server, as the Agent would.
+KEY_GUARD_MODELS = "http://172.17.0.1:8787/openai/models"
+def openai_models(key):
+    auth = {"Authorization": "Bearer " + key}
+    if key.startswith("agkg_"):
+        return get(KEY_GUARD_MODELS, {**auth, "Host": "openai.key-guard:8787"})
+    return get("https://api.openai.com/v1/models", auth)
 def fp(s): return hashlib.sha256(s.encode()).hexdigest()[:16]
 def clean(s): return " ".join(str(s).replace("|", " ").split())[:80]
 def out(*f): print("|".join(str(x) for x in f))
@@ -250,7 +258,7 @@ for a in sorted(running):
 
 for keyfp, key in sorted(keys.items()):
     try:
-        d = get("https://api.openai.com/v1/models", {"Authorization": "Bearer " + key})
+        d = openai_models(key)
         if paginated(d) or not isinstance(d.get("data"), list):
             out("UNVERIFIED", "openai", keyfp, "unexpected shape or a pagination marker")
             continue
